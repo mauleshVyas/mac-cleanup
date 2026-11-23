@@ -8,6 +8,21 @@ engine remains the foundation; version 2 expands it to the rest of the Mac.
 For contributors: [Architecture and code ownership](ARCHITECTURE.md) explains
 where a feature belongs, which layer can perform cleanup, and how to verify a change.
 
+### What changed in 2.4.3
+
+- If Trash history cannot be read, the app pauses cleanup instead of replacing
+  recovery records with an empty history. Staged items can be opened without
+  completing a new storage scan.
+- If saved cleanup settings cannot be read, discovery pauses instead of
+  silently dropping exclusions or retention rules. Retry restored settings, or
+  explicitly confirm a reset in Settings. Resetting does not clean any files.
+- Incomplete size measurements no longer qualify candidates for deletion.
+  File identity checks distinguish file length from disk allocation, so an
+  unchanged small file is not rejected just because those sizes differ.
+- A missing free-space reading no longer discards a successful move receipt
+  or invents a disk-space delta. Small measured changes retain their sign
+  and show finer units.
+
 ## Product principles
 
 - **Safe by default.** Smart Cleanup contains only known regenerable data from

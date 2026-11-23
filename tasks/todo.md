@@ -24,3 +24,35 @@
 - No live cleanup, app replacement, interactive UI/VoiceOver test or Intel
   execution was performed for this source reorganization. The package is ad-hoc
   signed, not notarized.
+
+## Correctness review — 2026-11-23
+
+- [x] Trace scan and review lifecycles, outcome reporting and scanner safety.
+- [x] Reproduce concrete defects with isolated fixtures and fix at the owning layer.
+- [x] Run the regression suites and release packaging without touching real cleanup targets.
+- [x] Document confirmed fixes, remaining limits and accessibility impact.
+
+### Findings and verification
+
+- A fixture with broken JSON was read as zero Trash receipts; a write could erase
+  the damaged history. Missing and unreadable records are now distinct. The app
+  preserves the file, pauses mutations, and offers a read-only retry. A test
+  also damages a repaired ledger between review and confirmation.
+- A malformed saved preferences blob enabled cleanup with default rules, and an
+  unrelated preference edit replaced the blob. Scans and new reviews now stay
+  blocked until original settings decode or a separate reset is confirmed.
+  A reset keeps the prior blob and does not trigger a scan or cleanup.
+- Failed directory measurements could pass as genuine zero-byte identities.
+  They now protect affected candidates and block unverifiable revalidation.
+  A five-byte unchanged file also falsely failed revalidation on a 4 KiB
+  allocation; reporting still uses the estimate while identity uses file length.
+- A failed capacity read after a move prevented the scanner from recording that
+  move. Receipts now survive and unknown deltas remain unknown. Swift permanent
+  deletion also distinguishes missing samples from real zero and displays small
+  measured gains and losses without rounding them to zero.
+- Passed: 83 core and 18 app Swift tests; 103 Python scanner tests. Universal
+  2.4.3 (15) ZIP built, extracted, and passed strict ad-hoc signature verification;
+  both executable slices report a macOS 14 minimum. No live user cleanup or
+  replacement of the installed app. Recovery UI uses native labeled buttons,
+  explicit textual warnings and a cancelable destructive confirmation; spoken
+  VoiceOver, pointer/keyboard walkthrough and Intel execution were not verified.
