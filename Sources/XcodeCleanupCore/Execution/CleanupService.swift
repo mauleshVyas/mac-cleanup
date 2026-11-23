@@ -95,13 +95,14 @@ public struct CleanupService: Sendable {
         }
 
         try Task.checkCancellation()
+        let capacity = VolumeCapacity.read()
         return AuditSession(
             payload: payload,
             directoryURL: directoryURL,
             auditURL: auditURL,
             reportURL: reportURL,
-            freeBytes: freeSpaceBytes(),
-            totalBytes: totalSpaceBytes()
+            freeBytes: capacity.free,
+            totalBytes: capacity.total
         )
     }
 
@@ -291,7 +292,7 @@ public struct CleanupService: Sendable {
         CleanupProcessRegistry.shared.beginMutation()
         defer { CleanupProcessRegistry.shared.endMutation() }
         return try await Task.detached(priority: .userInitiated) {
-            let before = currentFreeSpaceBytes()
+            let before = VolumeCapacity.read(at: trashRoot).free
             var deletedPaths: [String] = []
             var missingPaths: [String] = []
             var logicalBytes: UInt64 = 0
@@ -341,7 +342,7 @@ public struct CleanupService: Sendable {
                 missingPaths: missingPaths,
                 logicalBytes: logicalBytes,
                 freeBytesBefore: before,
-                freeBytesAfter: currentFreeSpaceBytes(),
+                freeBytesAfter: VolumeCapacity.read(at: trashRoot).free,
                 failure: failure
             )
         }.value
@@ -359,14 +360,6 @@ public struct CleanupService: Sendable {
         let candidate = URL(fileURLWithPath: path).standardizedFileURL
         return candidate.path == path && candidate.path != root.path
             && candidate.deletingLastPathComponent().path == root.standardizedFileURL.path
-    }
-
-    public func freeSpaceBytes() -> UInt64 {
-        currentFreeSpaceBytes()
-    }
-
-    public func totalSpaceBytes() -> UInt64 {
-        currentTotalSpaceBytes()
     }
 
     private var engineURL: URL {
@@ -696,18 +689,4 @@ private func requireAbsentDestination(directory: RestoreDirectory, name: String,
         throw TrashRestoreError.destinationExists(path)
     }
     guard errno == ENOENT else { throw TrashRestoreError.unsafeDestination(path) }
-}
-
-private func currentFreeSpaceBytes() -> UInt64 {
-    let home = FileManager.default.homeDirectoryForCurrentUser.path
-    guard let attributes = try? FileManager.default.attributesOfFileSystem(forPath: home),
-          let free = attributes[.systemFreeSize] as? NSNumber else { return 0 }
-    return free.uint64Value
-}
-
-private func currentTotalSpaceBytes() -> UInt64 {
-    let home = FileManager.default.homeDirectoryForCurrentUser.path
-    guard let attributes = try? FileManager.default.attributesOfFileSystem(forPath: home),
-          let total = attributes[.systemSize] as? NSNumber else { return 0 }
-    return total.uint64Value
 }

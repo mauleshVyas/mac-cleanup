@@ -70,6 +70,85 @@ private actor FakeNotifications: StorageNotificationDelivery {
 
 @MainActor
 struct CleanupModelTests {
+    @Test func damagedPreferencesNeverAuthorizeDefaultRules() async throws {
+        let suite = "mac-cleanup-test-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = "cleanup.preferences.v1"
+        let damaged = Data(#"{"excludedPaths":"not-an-array"}"#.utf8)
+        defaults.set(damaged, forKey: key)
+        let model = model(defaults: defaults, service: try FakeCleanup())
+        #expect(!model.canStartQuickCleanup)
+        model.scan()
+        await model.scanTask?.value
+        #expect(!model.isDiscoveryCurrent)
+        model.preferences.checkIntervalHours = 8
+        #expect(defaults.data(forKey: key) == damaged)
+        model.retrySavedPreferences()
+        #expect(model.savedPreferencesUnreadable)
+        var repaired = CleanupPreferences()
+        repaired.excludedPaths = ["/private/tmp/keep-fixture"]
+        defaults.set(try JSONEncoder().encode(repaired), forKey: key)
+        model.retrySavedPreferences()
+        #expect(!model.savedPreferencesUnreadable)
+        #expect(model.preferences.excludes(path: "/private/tmp/keep-fixture/subfolder"))
+        #expect(!model.isDiscoveryCurrent)
+    }
+
+    @Test func confirmedPreferenceResetPreservesOriginalAndDoesNotStartCleanup() throws {
+        let suite = "mac-cleanup-test-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = "cleanup.preferences.v1"
+        defaults.set("unrecognized", forKey: key)
+        let model = model(defaults: defaults, service: try FakeCleanup())
+        #expect(model.savedPreferencesUnreadable)
+        model.resetUnreadablePreferences()
+        #expect(!model.savedPreferencesUnreadable)
+        #expect(defaults.string(forKey: key + ".beforeReset") == "unrecognized")
+        let saved = try #require(defaults.data(forKey: key))
+        #expect(try JSONDecoder().decode(CleanupPreferences.self, from: saved) == CleanupPreferences())
+        #expect(model.auditSession == nil && model.cleanupTask == nil && model.scanTask == nil)
+    }
+
+    @Test func damagedTrashHistoryBlocksMutationButAllowsScanningAndReadOnlyRetry() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let damaged = Data("{".utf8)
+        try damaged.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let suite = "mac-cleanup-test-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = try FakeCleanup()
+        let model = CleanupModel(defaults: defaults, service: service, loadPersistedData: false,
+                                 startMonitoring: false, storage: MenuBarStorage(capacityReader: { (10, 20) }),
+                                 stagedStoreURL: file)
+        #expect(model.stagedHistoryError != nil)
+        #expect(!model.canStartQuickCleanup)
+        model.scan()
+        await model.scanTask?.value
+        #expect(model.isDiscoveryCurrent)
+        model.selectRecommended()
+        model.presentSelectedReview()
+        #expect(model.presentedReview == nil)
+        model.isShowingError = false
+        model.reloadStagedHistory()
+        #expect(try Data(contentsOf: file) == damaged)
+        #expect(model.stagedHistoryError != nil)
+        try Data("[]".utf8).write(to: file)
+        model.reloadStagedHistory()
+        #expect(model.stagedHistoryError == nil)
+        #expect(model.canStartQuickCleanup)
+        model.presentSelectedReview()
+        let review = try #require(model.presentedReview)
+        #expect(review.candidates.map(\.id) == ["fixture"])
+        try damaged.write(to: file)
+        #expect(!model.applyReviewedSelection(review, allowIrreversible: false))
+        #expect(model.presentedReview == nil && model.stagedHistoryError != nil)
+        #expect(try Data(contentsOf: file) == damaged)
+        #expect(await service.appliedIDs.isEmpty)
+    }
+
     private func model(defaults: UserDefaults, service: FakeCleanup, notifications: FakeNotifications = FakeNotifications()) -> CleanupModel {
         CleanupModel(defaults: defaults, service: service, notificationDelivery: notifications,
                      loadPersistedData: false, startMonitoring: false,

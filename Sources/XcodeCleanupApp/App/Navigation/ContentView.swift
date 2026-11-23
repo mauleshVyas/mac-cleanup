@@ -17,7 +17,31 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 260)
         } detail: {
             searchableDetail(searchText: $model.searchText)
-                .safeAreaInset(edge: .top, spacing: 0) { ScanControlView(model: model) }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    VStack(spacing: 0) {
+                        if model.savedPreferencesUnreadable {
+                            HStack {
+                                Label(AppStrings.preferencesPaused, systemImage: "exclamationmark.triangle")
+                                Spacer()
+                                SettingsLink { Text(AppStrings.settings) }
+                            }
+                            .padding()
+                        }
+                        if model.stagedHistoryError != nil {
+                            HStack {
+                                Label(AppStrings.stagedHistoryPaused, systemImage: "exclamationmark.triangle")
+                                Spacer()
+                                if model.destination != .staged {
+                                    Button(AppStrings.staged) { model.destination = .staged }
+                                }
+                                Button(AppStrings.retryTrashHistory, action: model.reloadStagedHistory)
+                                    .disabled(model.isWorking || model.isPresentingPrompt)
+                            }
+                            .padding()
+                        }
+                        ScanControlView(model: model)
+                    }
+                }
                 .navigationTitle(model.destination.title)
                 .toolbar { toolbar }
         }
@@ -63,7 +87,14 @@ struct ContentView: View {
 
     @ViewBuilder
     private var detail: some View {
-        if model.auditSession == nil && model.isWorking {
+        if model.destination == .staged, let error = model.stagedHistoryError {
+            ContentUnavailableView {
+                Label(AppStrings.stagedHistoryUnavailable, systemImage: "exclamationmark.triangle")
+            } description: { Text(error).textSelection(.enabled) }
+            actions: { Button(AppStrings.openTrash, action: model.openTrash) }
+        } else if model.destination == .staged {
+            StagedItemsView(model: model)
+        } else if model.auditSession == nil && model.isWorking {
             Spacer()
         } else if model.auditSession == nil {
             EmptyScanView(scan: model.scan)
@@ -75,8 +106,6 @@ struct ContentView: View {
                 StorageInsightsView(model: model)
             case .guidance:
                 ScanGuidanceView(model: model)
-            case .staged:
-                StagedItemsView(model: model)
             default:
                 CandidateBrowser(model: model)
                     .id(model.destination)

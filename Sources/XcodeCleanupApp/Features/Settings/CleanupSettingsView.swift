@@ -13,6 +13,22 @@ struct CleanupSettingsView: View {
     @Bindable var model: CleanupModel
 
     var body: some View {
+        Group {
+            if model.savedPreferencesUnreadable {
+                SavedSettingsRecoveryView(model: model)
+            } else {
+                settingsTabs
+            }
+        }
+        .padding(16)
+        .frame(width: 620, height: 610)
+        .task { await model.refreshSystemSettings() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await model.refreshSystemSettings() }
+        }
+    }
+
+    private var settingsTabs: some View {
         TabView(selection: $model.settingsTab) {
             general
                 .tabItem { Label(AppStrings.generalSettings, systemImage: "gearshape") }
@@ -29,12 +45,6 @@ struct CleanupSettingsView: View {
             NotificationSettingsView(model: model)
                 .tabItem { Label(AppStrings.notificationsTab, systemImage: "bell") }
                 .tag(4)
-        }
-        .padding(16)
-        .frame(width: 620, height: 610)
-        .task { await model.refreshSystemSettings() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { await model.refreshSystemSettings() }
         }
     }
 

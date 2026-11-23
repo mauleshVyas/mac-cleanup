@@ -1,11 +1,14 @@
 import Foundation
 
 public enum StagedTrashStore {
-    public static func load() -> [StagedTrashItem] {
-        guard let data = try? Data(contentsOf: storeURL),
-              let items = try? decoder.decode([StagedTrashItem].self, from: data) else {
+    /// Only a missing receipt file means there is no recorded history.
+    public static func load(from url: URL = storeURL) throws -> [StagedTrashItem] {
+        let data: Data
+        do { data = try Data(contentsOf: url) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return []
         }
+        let items = try decoder.decode([StagedTrashItem].self, from: data)
         return merging([], with: items)
     }
 
@@ -17,20 +20,18 @@ public enum StagedTrashStore {
         return byPath.values.sorted { ($0.stagedAt, $0.path) < ($1.stagedAt, $1.path) }
     }
 
-    public static func save(_ items: [StagedTrashItem]) throws {
-        let directory = storeURL.deletingLastPathComponent()
+    public static func save(_ items: [StagedTrashItem], to url: URL = storeURL) throws {
+        // The file may have become unreadable since launch. Never replace it
+        // with a partial in-memory history when its receipts cannot be verified.
+        _ = try load(from: url)
+        let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let data = try encoder.encode(items)
-        try data.write(to: storeURL, options: .atomic)
+        try data.write(to: url, options: .atomic)
     }
 
-    private static var storeURL: URL {
-        let base = (try? FileManager.default.url(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask,
-            appropriateFor: nil,
-            create: true
-        )) ?? FileManager.default.homeDirectoryForCurrentUser
+    public static var storeURL: URL {
+        let base = URL.applicationSupportDirectory
         return base
             .appendingPathComponent("Xcode Cleanup", isDirectory: true)
             .appendingPathComponent("staged-items.json")

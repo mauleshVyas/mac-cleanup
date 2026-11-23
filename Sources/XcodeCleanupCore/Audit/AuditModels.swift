@@ -151,6 +151,6 @@ public struct AuditSession: Sendable {
     public let directoryURL: URL
     public let auditURL: URL
     public let reportURL: URL
-    public let freeBytes: UInt64
-    public let totalBytes: UInt64
+    public let freeBytes: UInt64?
+    public let totalBytes: UInt64?
 }

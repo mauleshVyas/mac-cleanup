@@ -65,7 +65,9 @@ final class CleanupModel {
     private var notificationScan: CleanupNotificationScan?
     private var notificationDeliveryInProgress = false
     private var historyCanSave = true
-    private let stagedItemsCanSave: Bool
+    private let stagedStoreURL: URL?
+    private(set) var stagedHistoryError: String?
+    private(set) var savedPreferencesUnreadable = false
 
     private let service: any CleanupOperations
     private let notificationDelivery: any StorageNotificationDelivery
@@ -82,19 +84,21 @@ final class CleanupModel {
 
     init(defaults: UserDefaults = .standard, service: any CleanupOperations = CleanupService(),
          notificationDelivery: any StorageNotificationDelivery = SystemStorageNotificationDelivery(),
-         loadPersistedData: Bool = true, startMonitoring: Bool = true, storage: MenuBarStorage? = nil) {
+         loadPersistedData: Bool = true, startMonitoring: Bool = true, storage: MenuBarStorage? = nil,
+         stagedStoreURL: URL? = nil) {
         self.defaults = defaults
-        self.stagedItemsCanSave = loadPersistedData
+        self.stagedStoreURL = stagedStoreURL ?? (loadPersistedData ? StagedTrashStore.storeURL : nil)
         self.service = service
         self.notificationDelivery = notificationDelivery
         self.storage = storage ?? MenuBarStorage()
-        stagedItems = loadPersistedData ? StagedTrashStore.load() : []
+        stagedItems = []
         let loadedPreferences: CleanupPreferences
         if let data = defaults.data(forKey: Self.preferencesKey),
            let saved = try? JSONDecoder().decode(CleanupPreferences.self, from: data) {
             loadedPreferences = saved.normalized
         } else {
             loadedPreferences = CleanupPreferences()
+            savedPreferencesUnreadable = defaults.object(forKey: Self.preferencesKey) != nil
         }
         preferences = loadedPreferences
         if let data = defaults.data(forKey: Self.notificationStateKey),
@@ -114,6 +118,7 @@ final class CleanupModel {
             historyCanSave = false
         }
         if !loadPersistedData { historyCanSave = false }
+        reloadStagedHistory()
         if startMonitoring { monitorTask = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(30), tolerance: .seconds(5)) }
@@ -131,7 +136,8 @@ final class CleanupModel {
     }
 
     var canStartQuickCleanup: Bool {
-        !isWorking && !isPresentingPrompt && preferences.invalidProjectPolicyIDs.isEmpty
+        !isWorking && !isPresentingPrompt && stagedHistoryError == nil && !savedPreferencesUnreadable
+            && preferences.invalidProjectPolicyIDs.isEmpty
     }
 
     var freeBytes: UInt64? { storage.freeBytes }
@@ -141,7 +147,7 @@ final class CleanupModel {
         return AppStrings.scanTimestamp(scanCompletedAt.formatted(date: .abbreviated, time: .shortened))
     }
     var isDiscoveryCurrent: Bool {
-        scanLifecycle.hasCurrentResults && preferences.invalidProjectPolicyIDs.isEmpty
+        scanLifecycle.hasCurrentResults && !savedPreferencesUnreadable && preferences.invalidProjectPolicyIDs.isEmpty
             && scannedPreferences?.hasSameDiscoveryPolicy(as: preferences) == true
     }
 
@@ -167,6 +173,7 @@ final class CleanupModel {
 
     private func runScan(forQuickCleanup: Bool, scheduled: Bool = false) {
         guard !isWorking, !isPresentingPrompt else { return }
+        guard !savedPreferencesUnreadable else { statusMessage = AppStrings.preferencesPaused; return }
         guard preferences.invalidProjectPolicyIDs.isEmpty else {
             statusMessage = AppStrings.invalidProjectRules
             return
@@ -256,7 +263,7 @@ final class CleanupModel {
     }
 
     func recheck(_ issue: ScanIssue) {
-        guard !isWorking, !isPresentingPrompt, issue.canRecheck,
+        guard !isWorking, !isPresentingPrompt, !savedPreferencesUnreadable, issue.canRecheck,
               preferences.invalidProjectPolicyIDs.isEmpty, let runID = scanLifecycle.begin() else { return }
         isWorking = true
         scanStage = .preparing
@@ -342,6 +349,7 @@ final class CleanupModel {
 
     func presentSelectedReview() {
         guard !isWorking, !isPresentingPrompt, let auditSession else { return }
+        if let stagedHistoryError { showProblem(stagedHistoryError); return }
         guard isDiscoveryCurrent else { showProblem(AppStrings.freshScanRequired); return }
         presentedReview = CleanupReview(auditURL: auditSession.auditURL, candidates: selectedCandidates)
     }
@@ -351,16 +359,16 @@ final class CleanupModel {
     }
 
     func isCurrent(_ review: CleanupReview) -> Bool {
-        !isWorking && isDiscoveryCurrent && review.matches(auditURL: auditSession?.auditURL, candidates: reviewCandidates(review))
+        !isWorking && stagedHistoryError == nil && isDiscoveryCurrent && review.matches(auditURL: auditSession?.auditURL, candidates: reviewCandidates(review))
     }
 
     func applyReviewedSelection(_ review: CleanupReview, allowIrreversible: Bool) -> Bool {
-        guard !isWorking, isDiscoveryCurrent, presentedReview?.id == review.id, let auditSession,
+        guard !isWorking, stagedHistoryError == nil, isDiscoveryCurrent, presentedReview?.id == review.id, let auditSession,
               let ids = review.approvedIDs(
                 auditURL: auditSession.auditURL,
                 candidates: reviewCandidates(review),
                 allowIrreversible: allowIrreversible
-              ) else { return false }
+              ), canReadReceiptsBeforeMutation() else { return false }
         invalidateDiscovery()
         presentedReview = nil
         isWorking = true
@@ -377,7 +385,7 @@ final class CleanupModel {
                     allowIrreversibleSimulatorDeletion: allowIrreversible
                 )
                 stagedItems = StagedTrashStore.merging(stagedItems, with: outcome.stagedItems)
-                let warnings = [outcome.trackingWarning, saveStagedItems()].compactMap { $0 }
+                let warnings = [outcome.trackingWarning, outcome.stagedItems.isEmpty ? nil : saveStagedItems()].compactMap { $0 }
                 selectedIDs = []
                 let report = CleanupRunReport(result: outcome.result, approved: review.candidates, warnings: warnings)
                 lastCleanupReport = report
@@ -398,13 +406,14 @@ final class CleanupModel {
     }
 
     func presentStagedDeletion() {
-        guard !isWorking, !isPresentingPrompt else { return }
+        guard !isWorking, !isPresentingPrompt, stagedHistoryError == nil else { return }
         presentedStagedReview = StagedTrashReview(items: selectedStagedItems)
     }
 
     func deleteStagedPermanently(_ review: StagedTrashReview) -> Bool {
-        guard !isWorking, presentedStagedReview?.id == review.id,
-              let reviewedItems = review.approvedItems(currentItems: stagedItems) else { return false }
+        guard !isWorking, stagedHistoryError == nil, presentedStagedReview?.id == review.id,
+              let reviewedItems = review.approvedItems(currentItems: stagedItems),
+              canReadReceiptsBeforeMutation() else { return false }
         invalidateDiscovery()
         presentedStagedReview = nil
         isWorking = true
@@ -433,12 +442,13 @@ final class CleanupModel {
     }
 
     func presentRestore(_ item: StagedTrashItem) {
-        guard !isWorking, !isPresentingPrompt, item.originalPath != nil, stagedItems.contains(item) else { return }
+        guard !isWorking, !isPresentingPrompt, stagedHistoryError == nil, item.originalPath != nil, stagedItems.contains(item) else { return }
         restoringItem = item
     }
 
     func restoreReviewedItem(_ item: StagedTrashItem) -> Bool {
-        guard !isWorking, restoringItem == item, stagedItems.filter({ $0.id == item.id }) == [item] else { return false }
+        guard !isWorking, stagedHistoryError == nil, restoringItem == item,
+              stagedItems.filter({ $0.id == item.id }) == [item], canReadReceiptsBeforeMutation() else { return false }
         invalidateDiscovery()
         restoringItem = nil
         isWorking = true
@@ -458,10 +468,36 @@ final class CleanupModel {
         return true
     }
 
-    private func saveStagedItems() -> String? {
-        guard stagedItemsCanSave else { return nil }
+    func reloadStagedHistory() {
+        guard !isWorking, !isPresentingPrompt, let stagedStoreURL else { return }
         do {
-            try StagedTrashStore.save(stagedItems)
+            stagedItems = try StagedTrashStore.load(from: stagedStoreURL)
+            selectedStagedIDs.formIntersection(stagedItems.map(\.id))
+            stagedHistoryError = nil
+        } catch {
+            stagedHistoryError = AppStrings.stagedLoadFailed(stagedStoreURL.path, error.localizedDescription)
+        }
+    }
+
+    /// Catch a receipt file becoming unreadable after the review opened.
+    private func canReadReceiptsBeforeMutation() -> Bool {
+        guard let stagedStoreURL else { return true }
+        do {
+            _ = try StagedTrashStore.load(from: stagedStoreURL)
+            return true
+        } catch {
+            stagedHistoryError = AppStrings.stagedLoadFailed(stagedStoreURL.path, error.localizedDescription)
+            presentedReview = nil
+            presentedStagedReview = nil
+            restoringItem = nil
+            return false
+        }
+    }
+
+    private func saveStagedItems() -> String? {
+        guard let stagedStoreURL else { return nil }
+        do {
+            try StagedTrashStore.save(stagedItems, to: stagedStoreURL)
             return nil
         } catch {
             return AppStrings.stagedSaveFailed(error.localizedDescription)
@@ -498,6 +534,7 @@ final class CleanupModel {
     }
 
     private func preferencesDidChange(from old: CleanupPreferences) {
+        guard !savedPreferencesUnreadable else { return }
         if let data = try? JSONEncoder().encode(preferences.normalized) {
             defaults.set(data, forKey: Self.preferencesKey)
         }
@@ -510,6 +547,26 @@ final class CleanupModel {
         if old.checkIntervalHours != preferences.checkIntervalHours || old.scheduledChecksEnabled != preferences.scheduledChecksEnabled {
             schedule.reconfigure(at: .now, intervalHours: preferences.normalized.checkIntervalHours)
         }
+    }
+
+    /// The normal settings UI stays locked until the saved rules decode or the
+    /// user explicitly confirms replacement. Do not rewrite damaged data on launch.
+    func retrySavedPreferences() {
+        guard savedPreferencesUnreadable, let data = defaults.data(forKey: Self.preferencesKey),
+              let repaired = try? JSONDecoder().decode(CleanupPreferences.self, from: data) else { return }
+        savedPreferencesUnreadable = false
+        preferences = repaired.normalized
+        statusMessage = AppStrings.statusReady
+    }
+
+    func resetUnreadablePreferences() {
+        guard savedPreferencesUnreadable else { return }
+        if let original = defaults.object(forKey: Self.preferencesKey) {
+            defaults.set(original, forKey: Self.preferencesKey + ".beforeReset")
+        }
+        savedPreferencesUnreadable = false
+        preferences = CleanupPreferences()
+        statusMessage = AppStrings.statusReady
     }
 
     private func invalidateDiscovery() {
@@ -536,6 +593,7 @@ final class CleanupModel {
     }
 
     var scheduleStatusText: String {
+        if savedPreferencesUnreadable { return AppStrings.preferencesPaused }
         if !preferences.invalidProjectPolicyIDs.isEmpty { return AppStrings.invalidProjectRules }
         return AppStrings.scheduleStatus(schedulingStatus, retrying: schedule.failureReason != nil)
     }

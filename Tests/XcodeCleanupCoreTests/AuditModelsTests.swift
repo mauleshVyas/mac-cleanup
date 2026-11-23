@@ -4,6 +4,34 @@ import Testing
 @testable import XcodeCleanupCore
 
 struct AuditModelsTests {
+    @Test func unreadableReceiptsAreNotAnEmptyTrashHistory() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let damaged = Data("{".utf8)
+        try damaged.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        #expect(throws: DecodingError.self) { try StagedTrashStore.load(from: file) }
+        #expect(throws: DecodingError.self) { try StagedTrashStore.save([], to: file) }
+        #expect(try Data(contentsOf: file) == damaged)
+    }
+
+    @Test func missingHistoryIsEmptyAndCanBeCreated() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        #expect(try StagedTrashStore.load(from: url).isEmpty)
+        try StagedTrashStore.save([], to: url)
+        #expect(try StagedTrashStore.load(from: url).isEmpty)
+    }
+
+    @Test func unavailableCapacityIsNotAZeroReading() {
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let reading = VolumeCapacity.read(at: missing)
+        #expect(reading.free == nil)
+        #expect(reading.total == nil)
+        let result = PermanentDeleteResult(deletedPaths: [], missingPaths: [], logicalBytes: 0,
+            freeBytesBefore: reading.free, freeBytesAfter: 1024, failure: nil)
+        #expect(result.recoveredBytes == nil)
+    }
+
     @Test
     func decodesCandidateAndRecommendation() throws {
         let data = Data(

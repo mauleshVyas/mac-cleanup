@@ -85,11 +85,12 @@ public struct PermanentDeleteResult: Sendable {
     public let deletedPaths: [String]
     public let missingPaths: [String]
     public let logicalBytes: UInt64
-    public let freeBytesBefore: UInt64
-    public let freeBytesAfter: UInt64
+    public let freeBytesBefore: UInt64?
+    public let freeBytesAfter: UInt64?
     public let failure: String?
 
-    public var recoveredBytes: UInt64 {
-        freeBytesAfter > freeBytesBefore ? freeBytesAfter - freeBytesBefore : 0
+    public var recoveredBytes: UInt64? {
+        guard let freeBytesAfter, let freeBytesBefore else { return nil }
+        return freeBytesAfter > freeBytesBefore ? freeBytesAfter - freeBytesBefore : 0
     }
 }

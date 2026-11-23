@@ -28,10 +28,7 @@ final class MenuBarStorage {
             updatedAt = freeBytes == nil ? nil : .now
             return
         }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let values = try? FileManager.default.attributesOfFileSystem(forPath: home.path)
-        freeBytes = (values?[.systemFreeSize] as? NSNumber)?.uint64Value
-        totalBytes = (values?[.systemSize] as? NSNumber)?.uint64Value
+        (freeBytes, totalBytes) = VolumeCapacity.read()
         updatedAt = freeBytes == nil ? nil : .now
     }
 }
@@ -77,7 +74,7 @@ struct StorageStatusMenu: View {
 
         QuickCleanupButton(model: model, windowID: windowID)
         Button(AppStrings.menuOpenApp, action: showAppWindow)
-        Button(AppStrings.menuStagedItems(model.stagedItems.count)) {
+        Button(model.stagedHistoryError == nil ? AppStrings.menuStagedItems(model.stagedItems.count) : AppStrings.staged) {
             model.destination = .staged
             showAppWindow()
         }
