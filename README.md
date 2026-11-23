@@ -5,6 +5,9 @@ app. It combines a guided safe-clean flow with deep developer cleanup and
 size-first storage discovery. The existing Xcode/MobileBuildMCP/Codex safety
 engine remains the foundation; version 2 expands it to the rest of the Mac.
 
+For contributors: [Architecture and code ownership](ARCHITECTURE.md) explains
+where a feature belongs, which layer can perform cleanup, and how to verify a change.
+
 ## Product principles
 
 - **Safe by default.** Smart Cleanup contains only known regenerable data from
