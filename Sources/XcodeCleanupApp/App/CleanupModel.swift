@@ -1,72 +1,7 @@
 import AppKit
 import Foundation
 import Observation
-import ServiceManagement
-import UserNotifications
 import XcodeCleanupCore
-
-enum CleanupDestination: String, CaseIterable, Identifiable {
-    case overview
-    case growth
-    case guidance
-    case smartCleanup
-    case developer
-    case caches
-    case logs
-    case largeFiles
-    case applications
-    case systemData
-    case protected
-    case staged
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .overview: AppStrings.overview
-        case .growth: AppStrings.whatGrew
-        case .guidance: AppStrings.scanGuidance
-        case .smartCleanup: AppStrings.smartCleanup
-        case .developer: AppStrings.developer
-        case .caches: AppStrings.caches
-        case .logs: AppStrings.logs
-        case .largeFiles: AppStrings.largeFiles
-        case .applications: AppStrings.applications
-        case .systemData: AppStrings.systemData
-        case .protected: AppStrings.protected
-        case .staged: AppStrings.staged
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .overview: "gauge.with.dots.needle.50percent"
-        case .growth: "chart.bar.xaxis"
-        case .guidance: "questionmark.circle"
-        case .smartCleanup: "sparkles"
-        case .developer: "hammer"
-        case .caches: "shippingbox"
-        case .logs: "doc.text.magnifyingglass"
-        case .largeFiles: "doc.badge.ellipsis"
-        case .applications: "square.grid.2x2"
-        case .systemData: "internaldrive"
-        case .protected: "lock.shield"
-        case .staged: "trash"
-        }
-    }
-
-    var area: CleanupArea? {
-        switch self {
-        case .developer: .developer
-        case .caches: .caches
-        case .logs: .logs
-        case .largeFiles: .largeFiles
-        case .applications: .applications
-        case .systemData: .systemData
-        default: nil
-        }
-    }
-}
 
 @MainActor
 @Observable
@@ -190,10 +125,6 @@ final class CleanupModel {
 
     deinit { monitorTask?.cancel(); scanTask?.cancel() }
 
-    var candidates: [CleanupCandidate] {
-        (auditSession?.payload.candidates ?? []).filter { !preferences.excludes(path: $0.path) }
-    }
-
     var isPresentingPrompt: Bool {
         presentedReview != nil || presentedStagedReview != nil || restoringItem != nil
             || presentedCleanupReport != nil || isShowingError || editingProject != nil
@@ -201,94 +132,6 @@ final class CleanupModel {
 
     var canStartQuickCleanup: Bool {
         !isWorking && !isPresentingPrompt && preferences.invalidProjectPolicyIDs.isEmpty
-    }
-
-    var destinationCandidates: [CleanupCandidate] {
-        switch destination {
-        case .overview:
-            return candidates
-        case .smartCleanup:
-            return candidates.filter(\.isRecommended)
-        case .protected:
-            return candidates.filter { $0.risk == .preserve }
-        case .staged:
-            return []
-        default:
-            guard let area = destination.area else { return [] }
-            return candidates.filter { $0.area == area }
-        }
-    }
-
-    var filteredCandidates: [CleanupCandidate] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filtered = destinationCandidates.filter { candidate in
-            let matchesFilter: Bool = switch filter {
-            case .actionable: candidate.isActionable
-            case .recommended: candidate.isRecommended
-            case .all: true
-            case .preserve: candidate.risk == .preserve
-            }
-            let matchesSearch = query.isEmpty
-                || candidate.label.localizedCaseInsensitiveContains(query)
-                || candidate.category.localizedCaseInsensitiveContains(query)
-                || candidate.reason.localizedCaseInsensitiveContains(query)
-                || candidate.path?.localizedCaseInsensitiveContains(query) == true
-            return matchesFilter && matchesSearch
-        }
-
-        switch sort {
-        case .size:
-            return filtered.sorted { lhs, rhs in
-                lhs.bytes == rhs.bytes
-                    ? lhs.label.localizedStandardCompare(rhs.label) == .orderedAscending
-                    : lhs.bytes > rhs.bytes
-            }
-        case .name:
-            return filtered.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
-        case .risk:
-            let order: [CandidateRisk: Int] = [.regenerable: 0, .destructive: 1, .preserve: 2]
-            return filtered.sorted { lhs, rhs in
-                order[lhs.risk, default: 3] == order[rhs.risk, default: 3]
-                    ? lhs.bytes > rhs.bytes
-                    : order[lhs.risk, default: 3] < order[rhs.risk, default: 3]
-            }
-        }
-    }
-
-    var selectedCandidates: [CleanupCandidate] {
-        candidates.filter { selectedIDs.contains($0.id) && $0.isActionable }
-    }
-
-    var selectedBytes: UInt64 {
-        selectedCandidates.reduce(0) { $0 + $1.bytes }
-    }
-
-    var selectableFilteredIDs: Set<String> {
-        CleanupSelection.actionableIDs(in: filteredCandidates)
-    }
-
-    var recommendedFilteredIDs: Set<String> {
-        Set(filteredCandidates.lazy.filter(\.isRecommended).map(\.id))
-    }
-
-    var hasUnselectedFilteredCandidates: Bool {
-        !selectableFilteredIDs.subtracting(selectedIDs).isEmpty
-    }
-
-    var actionableBytes: UInt64 {
-        auditSession?.payload.actionableBytes ?? 0
-    }
-
-    var recommendedBytes: UInt64 {
-        CleanupNotificationPolicy.totalBytes(candidates.lazy.filter(\.isRecommended).map(\.bytes))
-    }
-
-    var reviewBytes: UInt64 {
-        candidates.lazy.filter { $0.risk == .destructive }.reduce(0) { $0 + $1.bytes }
-    }
-
-    var protectedBytes: UInt64 {
-        candidates.lazy.filter { $0.risk == .preserve }.reduce(0) { $0 + $1.bytes }
     }
 
     var freeBytes: UInt64? { storage.freeBytes }
@@ -300,28 +143,6 @@ final class CleanupModel {
     var isDiscoveryCurrent: Bool {
         scanLifecycle.hasCurrentResults && preferences.invalidProjectPolicyIDs.isEmpty
             && scannedPreferences?.hasSameDiscoveryPolicy(as: preferences) == true
-    }
-
-    var topOpportunities: [CleanupCandidate] {
-        Array(candidates.filter(\.isActionable).sorted { $0.bytes > $1.bytes }.prefix(5))
-    }
-
-    func candidates(for destination: CleanupDestination) -> [CleanupCandidate] {
-        switch destination {
-        case .overview: return candidates
-        case .growth, .guidance: return []
-        case .smartCleanup: return candidates.filter(\.isRecommended)
-        case .protected: return candidates.filter { $0.risk == .preserve }
-        case .staged: return []
-        default:
-            guard let area = destination.area else { return [] }
-            return candidates.filter { $0.area == area }
-        }
-    }
-
-    func bytes(for destination: CleanupDestination) -> UInt64 {
-        if destination == .staged { return stagedItems.reduce(0) { $0 + $1.logicalBytes } }
-        return candidates(for: destination).reduce(0) { $0 + $1.bytes }
     }
 
     func scan() {
@@ -726,48 +547,6 @@ final class CleanupModel {
         if isSchedulePaused { schedule.resume() } else { schedule.pause(at: scheduleNow) }
     }
 
-    var latestSnapshot: StorageSnapshot? {
-        guard let payload = auditSession?.payload else { return history.snapshots.last }
-        return history.snapshots.last { $0.scope == payload.host + "|" + payload.home }
-    }
-
-    var comparisonBaselines: [StorageSnapshot] {
-        guard let latestSnapshot else { return [] }
-        return history.snapshots.reversed().filter { $0.scope == latestSnapshot.scope && $0.id != latestSnapshot.id && $0.date <= latestSnapshot.date }
-    }
-
-    var growthComparison: StorageComparison? {
-        guard let latestSnapshot else { return nil }
-        let baseline = comparisonBaselines.first { $0.id == growthBaselineID } ?? comparisonBaselines.first
-        return StorageComparison(current: latestSnapshot, baseline: baseline)
-    }
-
-    var comparisonBaseline: StorageSnapshot? {
-        comparisonBaselines.first { $0.id == growthBaselineID } ?? comparisonBaselines.first
-    }
-
-    var projectWorkspaces: [TestProductWorkspace] {
-        (auditSession?.payload.testProductWorkspaces ?? []).sorted {
-            if ($0.bytes ?? 0) != ($1.bytes ?? 0) { return ($0.bytes ?? 0) > ($1.bytes ?? 0) }
-            return ($0.name, $0.id) < ($1.name, $1.id)
-        }
-    }
-
-    var missingProjectPolicies: [String] {
-        preferences.projectPolicies.keys.filter { key in !projectWorkspaces.contains { $0.id == key } }.sorted()
-    }
-
-    func editProject(_ workspace: TestProductWorkspace) {
-        guard !isWorking, !isPresentingPrompt else { return }
-        editingProject = ProjectPolicyDraft(id: workspace.id, name: workspace.name, policy: preferences.policy(for: workspace.id))
-    }
-
-    func saveProjectPolicy(id: String, policy: ProjectRetentionPolicy?) {
-        guard !isWorking else { return }
-        preferences.projectPolicies[id] = policy?.normalized
-        preferences.invalidProjectPolicyIDs.removeAll { $0 == id }
-    }
-
     private func recordHistory(_ session: AuditSession) {
         guard let measurements = session.payload.storageMeasurements else { return }
         history.record(StorageSnapshot(id: session.directoryURL.lastPathComponent, date: .now,
@@ -807,46 +586,6 @@ final class CleanupModel {
                     title: AppStrings.notificationTitle(decision.kind), body: AppStrings.notificationBody(decision))
                 notificationState.recordSuccessfulDelivery(decision, at: .now)
             } catch { settingsMessage = AppStrings.notificationFailed(error.localizedDescription) }
-        }
-    }
-
-    func refreshSystemSettings() async {
-        loginEnabled = SMAppService.mainApp.status == .enabled || SMAppService.mainApp.status == .requiresApproval
-        loginNeedsApproval = SMAppService.mainApp.status == .requiresApproval
-        notificationsAuthorized = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized
-    }
-
-    func setLoginEnabled(_ enabled: Bool) {
-        guard !isUpdatingSystemSettings else { return }
-        isUpdatingSystemSettings = true
-        settingsMessage = nil
-        Task {
-            defer { isUpdatingSystemSettings = false }
-            do {
-                if enabled { try SMAppService.mainApp.register() }
-                else { try await SMAppService.mainApp.unregister() }
-            } catch { settingsMessage = AppStrings.loginFailed(error.localizedDescription) }
-            await refreshSystemSettings()
-        }
-    }
-
-    func setNotificationsEnabled(_ enabled: Bool) {
-        guard !isUpdatingSystemSettings else { return }
-        settingsMessage = nil
-        if !enabled {
-            preferences.notificationsEnabled = false
-            UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
-            return
-        }
-        isUpdatingSystemSettings = true
-        Task {
-            defer { isUpdatingSystemSettings = false }
-            do {
-                let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
-                preferences.notificationsEnabled = granted
-                if !granted { settingsMessage = AppStrings.notificationsDenied }
-            } catch { settingsMessage = AppStrings.notificationFailed(error.localizedDescription) }
-            await refreshSystemSettings()
         }
     }
 
