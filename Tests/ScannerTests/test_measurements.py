@@ -23,9 +23,10 @@ def measurement_scope():
 
 
 class MeasurementTests(unittest.TestCase):
-    def candidate(self, path):
+    def candidate(self, path, **kwargs):
         return ENGINE.candidate_for_path(candidate_id=path.name, category="Fixture", label=path.name,
-            path=path, risk="regenerable", action="trash-path", reason="Fixture", evidence=[], regeneration_cost="Fixture")
+            path=path, risk="regenerable", action="trash-path", reason="Fixture", evidence=[], regeneration_cost="Fixture",
+            **kwargs)
 
     def artifact(self, root, name, hours):
         path = root / (name + ".xctestproducts")
@@ -144,7 +145,59 @@ class MeasurementTests(unittest.TestCase):
             with measurement_scope(), mock.patch.object(ENGINE, "run", return_value=failed):
                 candidate = self.candidate(path)
                 self.assertEqual(candidate.bytes, 0)
+                self.assertEqual((candidate.risk, candidate.action), ("preserve", "report-only"))
+                self.assertIsNone(candidate.fingerprint)
+                self.assertEqual(candidate.reason, ENGINE.PolicyMessages.MEASUREMENT_UNAVAILABLE)
                 self.assertEqual(ENGINE.storage_measurements(home, [candidate], [], []), [])
+
+    def test_zero_sized_directory_needs_a_successful_fresh_measurement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory).resolve()
+            empty = subprocess.CompletedProcess([], 0, stdout="0\tcache", stderr="")
+            with mock.patch.object(ENGINE, "run", return_value=empty):
+                candidate = self.candidate(path)
+                self.assertEqual(candidate.action, "trash-path")
+                self.assertEqual(candidate.fingerprint["bytes"], 0)
+                ENGINE.validate_apply_identity(candidate.as_dict())
+            partial = subprocess.CompletedProcess([], 1, stdout="0\tcache", stderr="Permission denied")
+            with mock.patch.object(ENGINE, "run", return_value=partial):
+                with self.assertRaisesRegex(RuntimeError, "complete size could not be measured"):
+                    ENGINE.validate_apply_identity(candidate.as_dict())
+
+    def test_regular_file_candidate_reports_disk_usage_but_validates_file_length(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory).resolve() / "example.log"
+            path.write_bytes(b"hello")
+            candidate = self.candidate(path)
+            self.assertEqual(candidate.bytes, ENGINE.directory_measurement(path))
+            self.assertNotEqual(candidate.bytes, path.stat().st_size)
+            self.assertEqual(candidate.fingerprint["bytes"], path.stat().st_size)
+            ENGINE.validate_apply_identity(candidate.as_dict())
+            explicit = self.candidate(path, measured_size=path.stat().st_size)
+            self.assertEqual(explicit.bytes, path.stat().st_size)
+            ENGINE.validate_apply_identity(explicit.as_dict())
+
+    def test_unmeasured_simulator_device_is_never_proposed_for_deletion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory).resolve()
+            data = home / "device-data"
+            data.mkdir()
+            inventory = {"devices": {"fixture-runtime": [
+                {"udid": "fixture-device", "state": "Shutdown", "isAvailable": False, "dataPath": str(data)}
+            ]}}
+            with mock.patch.object(ENGINE, "simctl_json", side_effect=[inventory, {}]), mock.patch.object(
+                ENGINE, "run", side_effect=subprocess.TimeoutExpired("du", 180)
+            ):
+                item, = ENGINE.inspect_simulators(home)
+            self.assertEqual((item.risk, item.action), ("preserve", "report-only"))
+            self.assertIsNone(item.fingerprint)
+            with mock.patch.object(ENGINE, "simctl_json", side_effect=[{}, inventory]), mock.patch.object(
+                ENGINE, "run", return_value=subprocess.CompletedProcess([], 0, stdout="2\tdevice-data", stderr="")
+            ):
+                verified, = ENGINE.inspect_simulators(home)
+            self.assertEqual((verified.identifier, verified.device_set), ("fixture-device", "previews"))
+            self.assertEqual((verified.action, verified.bytes), ("simctl-delete-device", 2048))
+            self.assertEqual(verified.fingerprint["bytes"], verified.bytes)
 
     def test_new_measurement_traversal_is_bounded_and_warns_without_changing_candidates(self):
         with tempfile.TemporaryDirectory() as directory:

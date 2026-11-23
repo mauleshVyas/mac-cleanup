@@ -194,7 +194,9 @@ def fingerprint(path: Path, size: int | None = None) -> dict[str, int] | None:
         return None
     measured_size = size
     if measured_size is None:
-        measured_size = stat.st_size if path.is_file() else directory_size(path)
+        measured_size = stat.st_size if path.is_file() else directory_measurement(path)
+        if measured_size is None:
+            return None
     return {
         "device": stat.st_dev,
         "inode": stat.st_ino,
@@ -246,21 +248,31 @@ def candidate_for_path(
     regeneration_cost: str,
     measured_size: int | None = None,
     blocker: str | None = None,
+    identifier: str | None = None,
+    device_set: str | None = None,
 ) -> Candidate:
-    size = directory_size(path) if measured_size is None else measured_size
+    size = directory_measurement(path) if measured_size is None else measured_size
+    # du measures allocation; an ordinary file's identity uses its logical length.
+    # Directory fingerprints can reuse the measurement instead of walking twice.
+    identity_size = measured_size if path.is_file() else size
+    identity = fingerprint(path, identity_size) if size is not None else None
+    if identity is None and action != "report-only":
+        risk, action, reason = "preserve", "report-only", PolicyMessages.MEASUREMENT_UNAVAILABLE
     return Candidate(
         id=candidate_id,
         category=category,
         label=label,
         path=str(path.resolve(strict=False)),
-        bytes=size,
+        bytes=size if size is not None else 0,  # Required numeric report field, never an identity fallback.
         risk=risk,
         action=action,
         reason=reason,
         evidence=list(evidence),
         regeneration_cost=regeneration_cost,
-        fingerprint=fingerprint(path, size),
+        fingerprint=identity,
         blocker=blocker,
+        identifier=identifier,
+        device_set=device_set,
     )
 
 
@@ -405,15 +417,13 @@ def inspect_simulators(home: Path) -> list[Candidate]:
                     if isinstance(reported_path, str)
                     else device_root / udid
                 )
-                size = directory_size(path)
                 set_label = "SwiftUI Previews" if device_set else "default"
                 candidates.append(
-                    Candidate(
-                        id=f"simulator-unavailable:{device_set or 'default'}:{udid}",
+                    candidate_for_path(
+                        candidate_id=f"simulator-unavailable:{device_set or 'default'}:{udid}",
                         category="Unavailable simulator",
                         label=f"{item.get('name', 'Simulator')} ({runtime.rsplit('.', 1)[-1]})",
-                        path=str(path.resolve(strict=False)),
-                        bytes=size,
+                        path=path,
                         risk="destructive",
                         action="simctl-delete-device",
                         reason="The device runtime is unavailable, so this simulator cannot boot.",
@@ -426,7 +436,6 @@ def inspect_simulators(home: Path) -> list[Candidate]:
                         regeneration_cost="Installed apps, app data, keychain, and settings are permanently lost.",
                         identifier=udid,
                         device_set=device_set,
-                        fingerprint=fingerprint(path, size),
                     )
                 )
     return candidates
@@ -2347,6 +2356,8 @@ def validate_fingerprint(path: Path, expected: dict[str, int] | None) -> None:
         raise RuntimeError(f"Refusing symlink candidate: {path}")
     current = fingerprint(path)
     if current is None:
+        if path.exists():
+            raise RuntimeError(PolicyMessages.MEASUREMENT_UNAVAILABLE)
         raise RuntimeError(f"Candidate no longer exists: {path}")
     for key in ("device", "inode", "uid", "modified_ns", "bytes"):
         if key not in expected:
@@ -2557,6 +2568,14 @@ def apply_item(item: dict[str, Any], trash_root: Path) -> dict[str, Any]:
     return {"id": item["id"], "result": success}
 
 
+def available_bytes(path: Path) -> int | None:
+    """A failed capacity observation must not discard a completed operation's receipt."""
+    try:
+        return shutil.disk_usage(path).free
+    except OSError:
+        return None
+
+
 def apply_cleanup(args: argparse.Namespace) -> dict[str, Any]:
     if args.confirm != CONFIRMATION_PHRASE:
         raise RuntimeError(
@@ -2592,7 +2611,7 @@ def apply_cleanup(args: argparse.Namespace) -> dict[str, Any]:
     skipped_ids: set[str] = set()
     completed_moves: dict[str, tuple[int, int]] = {}
     failure = None
-    before = shutil.disk_usage(Path.home()).free
+    before = available_bytes(Path.home())
 
     def record_skip(item: dict[str, Any], error: BusyCandidateError) -> None:
         skipped.append({"id": item["id"], "label": item.get("label", item["id"]),
@@ -2658,7 +2677,7 @@ def apply_cleanup(args: argparse.Namespace) -> dict[str, Any]:
         finally:
             _PROCESS_SNAPSHOT.reset(process_token)
 
-    after = shutil.disk_usage(Path.home()).free
+    after = available_bytes(Path.home())
     resolved_ids = skipped_ids | {item["id"] for item in results}
     return {
         "applied_at": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -2667,7 +2686,7 @@ def apply_cleanup(args: argparse.Namespace) -> dict[str, Any]:
         "not_attempted_ids": [item_id for item_id in requested if item_id not in resolved_ids],
         "free_bytes_before": before,
         "free_bytes_after": after,
-        "immediate_reclaimed_bytes": max(0, after - before),
+        "immediate_reclaimed_bytes": max(0, after - before) if before is not None and after is not None else None,
         "failure": failure,
         "note": PolicyMessages.TRASH_NOTE,
     }

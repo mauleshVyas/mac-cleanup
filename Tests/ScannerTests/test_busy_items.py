@@ -402,6 +402,33 @@ class BusyItemTests(unittest.TestCase):
                     "free_bytes_before", "free_bytes_after", "immediate_reclaimed_bytes", "note"})
             self.assertTrue(all(p.exists() for p in paths))
 
+    def test_cli_preserves_move_receipt_when_capacity_is_unavailable(self):
+        cases = [(32, None, None), (None, 0, None), (0, 0, 0), (32, 48, 16)]
+        for before, after, reclaimed in cases:
+            with self.subTest(before=before, after=after), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                paths, _, args = self.fixtures(root, names=("one",))
+                output = root / "result.json"
+                argv = ["scanner", "apply", "--audit-file", args.audit_file, "--ids", *args.ids,
+                        "--confirm", ENGINE.CONFIRMATION_PHRASE, "--trash-dir", args.trash_dir,
+                        "--output", str(output)]
+                readings = [OSError("capacity unavailable") if value is None else mock.Mock(free=value)
+                            for value in (before, after)]
+                with mock.patch.object(sys, "argv", argv), mock.patch.object(sys, "stderr"), \
+                     mock.patch.object(ENGINE, "open_file_paths", return_value=set()), \
+                     mock.patch.object(ENGINE.shutil, "disk_usage", side_effect=readings):
+                    status = ENGINE.main()
+                destination = Path(args.trash_dir) / paths[0].name
+                self.assertTrue(destination.is_file())
+                self.assertFalse(paths[0].exists())
+                self.assertEqual(status, 0)
+                receipt = json.loads(output.read_text())
+                self.assertEqual(receipt["results"], [{"id": "one", "result": "moved-to-trash", "path": str(destination)}])
+                self.assertEqual(receipt["free_bytes_before"], before)
+                self.assertEqual(receipt["free_bytes_after"], after)
+                self.assertEqual(receipt["immediate_reclaimed_bytes"], reclaimed)
+                self.assertIsNone(receipt["failure"])
+
 
 class ProcessSnapshotTests(unittest.TestCase):
     def test_snapshot_is_shared_and_reset_between_audits(self):

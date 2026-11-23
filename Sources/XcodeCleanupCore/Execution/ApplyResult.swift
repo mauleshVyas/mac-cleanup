@@ -21,9 +21,9 @@ public struct SkippedCleanupItem: Codable, Identifiable, Sendable {
 public struct ApplyResult: Codable, Sendable {
     public let appliedAt: String
     public let results: [AppliedItem]
-    public let freeBytesBefore: UInt64
-    public let freeBytesAfter: UInt64
-    public let immediateReclaimedBytes: UInt64
+    public let freeBytesBefore: UInt64?
+    public let freeBytesAfter: UInt64?
+    public let immediateReclaimedBytes: UInt64?
     public let note: String
     public let failure: String?
     public let skipped: [SkippedCleanupItem]?
