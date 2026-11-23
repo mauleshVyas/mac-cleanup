@@ -1,0 +1,39 @@
+//
+//  CleanupDependencies.swift
+//  Mac Cleanup
+//
+//  Created by Maulesh Vyas on 17/11/2026.
+//
+import Foundation
+import UserNotifications
+import XcodeCleanupCore
+
+/// Production uses the same safety engine; tests substitute non-mutating fakes.
+protocol CleanupOperations: Sendable {
+    func audit(scanRoots: [URL], preferences: CleanupPreferences, requireIdle: Bool,
+               progress: @escaping @Sendable (ScanStage) -> Void) async throws -> AuditSession
+    func recheck(_ issue: ScanIssue, preferences: CleanupPreferences,
+                 progress: @escaping @Sendable (ScanStage) -> Void) async throws -> ScanRecheck
+    func apply(auditSession: AuditSession, selectedIDs: [String],
+               allowIrreversibleSimulatorDeletion: Bool) async throws -> ApplyOutcome
+    func restore(_ item: StagedTrashItem) async throws -> TrashRestoreResult
+    func permanentlyDelete(_ items: [StagedTrashItem]) async throws -> PermanentDeleteResult
+}
+extension CleanupService: CleanupOperations {}
+
+protocol StorageNotificationDelivery: Sendable {
+    func isAuthorized() async -> Bool
+    func send(id: String, title: String, body: String) async throws
+}
+
+struct SystemStorageNotificationDelivery: StorageNotificationDelivery {
+    func isAuthorized() async -> Bool {
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized
+    }
+    func send(id: String, title: String, body: String) async throws {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+    }
+}

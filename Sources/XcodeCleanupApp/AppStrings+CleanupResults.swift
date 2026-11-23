@@ -1,0 +1,41 @@
+//
+//  AppStrings+CleanupResults.swift
+//  Mac Cleanup
+//
+//  Created by Maulesh Vyas on 17/11/2026.
+//
+import Foundation
+
+extension AppStrings {
+    static let cleanupResults = "Cleanup Results"
+    static let cleanupSkippedTitle = "Busy items were left in place"
+    static let cleanupStoppedTitle = "Cleanup stopped safely"
+    static let cleanupFinishedTitle = "Cleanup finished"
+    static let cleanupBusyReview = "Trash items that become busy will be skipped. Other approved items can still move to Trash. Changed identities or unverifiable safety checks stop the operation."
+    static let cleanupMovedSection = "Moved to Trash"
+    static let cleanupDeletedSection = "Permanently deleted"
+    static let cleanupSkippedSection = "Skipped — left in place"
+    static let cleanupUnfinishedSection = "Not completed"
+    static let cleanupWarningsSection = "What needs attention"
+    static let cleanupSkippedNextSteps = "Close the owning app normally or wait for its work to finish, then rescan. Simulator services can keep logs open even after the Simulator window closes. Do not force-quit services just to clean logs. Skipped items are never retried automatically."
+    static let cleanupNothingMoved = "No items were moved or deleted."
+    static let cleanupNoConfirmedMoves = "No completed moves or deletions were reported. Rescan to verify the current state."
+    static let cleanupRescanFirst = "Rescan and review a fresh selection before another cleanup."
+    static let cleanupDone = "Done"
+    static let cleanupRescan = "Rescan Before Cleanup"
+    static let cleanupShowTrash = "View Staged Items"
+    static let cleanupViewResults = "View Cleanup Results"
+    static let cleanupNotCompletedDetail = "The operation stopped before this item was confirmed complete."
+    static let cleanupPreviewLabel = "Test preview — no cleanup is performed."
+    #if DEBUG
+    static let cleanupPreviewCache = "Example completed build cache"
+    static let cleanupPreviewLog = "Example active simulator log"
+    static let cleanupPreviewPending = "Example changed item"
+    static let cleanupPreviewBusy = "A background service is writing to this log. It was left untouched."
+    static let cleanupPreviewFailure = "The next item changed identity. Remaining items were not moved."
+    #endif
+
+    static func cleanupResultCounts(moved: Int, deleted: Int, skipped: Int, unfinished: Int) -> String {
+        "Moved to Trash: \(moved) · Deleted: \(deleted) · Skipped: \(skipped) · Not completed: \(unfinished)"
+    }
+}

@@ -1,0 +1,23 @@
+# Local build products, packaging backups, and IDE state
+/.build/
+/dist/
+DerivedData/
+xcuserdata/
+/.swiftpm/
+.DS_Store
+__pycache__/
+*.py[cod]
+
+# Real scan receipts and reports can identify private local files.
+/.xcode-disk-cleanup-audit/
+/outputs/
+staged-items.json
+storage-history.json
+
+# Local signing and configuration material
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
+.env
+.env.local
