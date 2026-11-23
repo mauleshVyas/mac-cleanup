@@ -14,7 +14,8 @@ let package = Package(
         .target(
             name: "XcodeCleanupCore",
             resources: [
-                .copy("Resources/xcode_disk_cleanup.py")
+                .copy("Resources/xcode_disk_cleanup.py"),
+                .copy("Resources/cleanup_scanner")
             ]
         ),
         .executableTarget(

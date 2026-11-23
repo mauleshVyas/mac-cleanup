@@ -18,7 +18,12 @@ SPEC = importlib.util.spec_from_file_location("xcode_disk_cleanup", ENGINE_PATH)
 assert SPEC is not None and SPEC.loader is not None
 ENGINE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = ENGINE
-SPEC.loader.exec_module(ENGINE)
+previous_bytecode_setting = sys.dont_write_bytecode
+sys.dont_write_bytecode = True
+try:
+    SPEC.loader.exec_module(ENGINE)
+finally:
+    sys.dont_write_bytecode = previous_bytecode_setting
 
 
 class ScannerTests(unittest.TestCase):

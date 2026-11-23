@@ -19,6 +19,19 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
+# Resolve the sibling package in the resource bundle even in isolated Python.
+# The scanner must never create bytecode caches inside a signed application.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+_previous_bytecode_setting = sys.dont_write_bytecode
+sys.dont_write_bytecode = True
+try:
+    from cleanup_scanner.device_catalog import DEVICE_SUPPORT_NAME, device_support_label, device_support_model_names
+    from cleanup_scanner.messages import PolicyMessages
+    from cleanup_scanner.reporting import gibibytes, markdown_report
+finally:
+    sys.dont_write_bytecode = _previous_bytecode_setting
+    sys.path.pop(0)
+
 SCHEMA_VERSION = 2
 CONFIRMATION_PHRASE = "I_APPROVED_THE_SELECTED_ITEMS"
 IRREVERSIBLE_PHRASE = "I_APPROVED_IRREVERSIBLE_SIMULATOR_DELETION"
@@ -53,70 +66,6 @@ _AUDIT_ISSUES: contextvars.ContextVar[list[dict[str, Any]] | None] = contextvars
 _PROCESS_SNAPSHOT: contextvars.ContextVar[dict[str, tuple[str, ...] | None] | None] = contextvars.ContextVar(
     "process_snapshot", default=None
 )
-
-
-class PolicyMessages:
-    """Shared user-facing copy for retention and scheduled-check policies."""
-
-    SCHEDULED_DEFERRED = "Scheduled check deferred: developer tools are active or their state could not be verified."
-    EXCLUDED_FOLDER = "The candidate overlaps an excluded folder."
-    OUTSIDE_WORKSPACE = "Test-bundle candidate is outside its provider workspace."
-    UNEXPECTED_LOCATION = "Test-bundle candidate has an unexpected location."
-    STATE_CHANGED = "Test-bundle retention or completion state changed. Run a new scan."
-    COMPLETED_COUNT = "{count} completed artifacts; every artifact has a completion marker."
-    AGE_RANGE = "Artifact ages range from {newest} to {oldest} hours."
-    NO_YOUNGER_SIBLINGS = "No incomplete or younger-than-{hours}-hour artifact shares this folder."
-    COMPLETION_MARKER = "A matching MobileBuildMCP completion marker is present."
-    UNCHANGED_AGE = "Unchanged for {hours} hours."
-    PROTECTED_SIBLINGS = "Incomplete or recent sibling artifacts remain untouched."
-    RETENTION_DETAIL = "Retention keeps the newest {count} completed bundles; minimum age is {hours} hours."
-    INVALID_PROJECT_POLICIES = "Project test-bundle policies must be a JSON object with valid provider:workspace IDs and integer retention values."
-    BUDGET_DETAIL = "Workspace budget is {budget}; oldest eligible completed bundles are suggested first."
-    MEASUREMENT_LABEL = "{name}: {category}"
-    DERIVED_DATA = "DerivedData"
-    APPLICATION_LOGS = "Application logs"
-    DIAGNOSTIC_LOGS = "Diagnostic logs"
-    TEST_PRODUCTS = "{provider} test products"
-    MCP_DERIVED_DATA = "{provider} DerivedData"
-    MCP_LOGS = "{provider} logs"
-    MEASUREMENT_LIMIT = "Growth measurements inspected only the first {limit} entries in {path}; additional paths may be missing from history."
-    MEASUREMENT_UNAVAILABLE = "A complete size could not be measured. Access restrictions, a timeout, or changes during scanning may be responsible."
-    BUNDLE_PROTECTION = "Bundles protected by {kind}: {count}. No cleanup is authorized by this explanation."
-    BLOCKED_ACTIVITY = "The owning app is active or process inspection is unavailable. Quit it normally, then check again."
-    BLOCKED_OPEN_LOG = "This log has an open writer, or open-file inspection is unavailable. Close the owning app normally and check again."
-    TOOLS_BLOCKED = "Developer tools are active or their state could not be verified. Cleanup must wait; do not force-quit a build."
-    RETAINED = "the newest-bundle retention rule"
-    RECENT = "the minimum-age rule"
-    INCOMPLETE = "missing or unverified completion markers"
-    EXCLUDED = "your folder exclusions"
-    RECHECK_INVALID = "This location cannot be checked by the scoped read-only scanner."
-    RECHECK_NO_AUTHORITY = "A scoped condition check cannot authorize cleanup. Run a fresh full audit."
-    DEVELOPER_TOOLS = "Developer tools"
-    BUSY_PATH = "A running process is using {path}. It was left untouched. Close the owning app normally, then run a fresh scan."
-    BUSY_OWNER = "The owner of {id} is now running. This item was left untouched. Quit the app normally, then run a fresh scan."
-    BUSY_CODEX = "Quit Codex before cleaning Codex caches or logs. This item was left untouched; run a fresh scan after quitting."
-    BLOCKED_OPEN_PATH = "This item is in use, or its process and open-file state could not be verified. Close the owning app normally and check again."
-    INSPECTION_UNAVAILABLE = "Process or open-file inspection is unavailable. This item is protected until a fresh scan can verify it is idle."
-    PROCESS_INSPECTION_FAILED = "Could not verify running processes; cleanup stopped before touching this item."
-    OPEN_INSPECTION_FAILED = "Could not verify open file handles; cleanup stopped before touching this item."
-    SKIP_BUSY_HELP = "Leave busy Trash items untouched and continue with other approved items."
-    TRASH_NOTE = "Items moved to Trash do not reclaim blocks until Trash is emptied."
-    UNSUPPORTED_ACTION = "Unsupported action: {action}"
-    PROTECTED_DOCSETS = "Custom or irreplaceable offline DocSets are protected."
-    REDIRECTED_CANDIDATE = "Candidate path was redirected: {path}"
-    MISSING_CANDIDATE_PATH = "Missing path for {id}"
-    DEVICE_SUPPORT = "DeviceSupport"
-    DEVICE_SUPPORT_LABEL = "{name} · {platform} {release}"
-    DEVICE_SUPPORT_FALLBACK = "{platform} {folder}"
-    DEVICE_MODEL_IDENTIFIER = "Model identifier: {model}"
-    DEVICE_SUPPORT_NEWEST = "Newest OS version recorded for this device model and symbol variant."
-    DEVICE_SUPPORT_UNKNOWN = "The device model or OS version could not be verified."
-    DEVICE_SUPPORT_RETAINED = "Retained because this exact symbol set may be needed."
-    DEVICE_SUPPORT_RECONNECT = "Requires reconnecting a compatible device."
-    DEVICE_SUPPORT_OLDER = "Older OS version for the same device model and symbol variant."
-    DEVICE_SUPPORT_LATEST_VERSION = "Newest OS version for this model and variant: {version}"
-    DEVICE_SUPPORT_SYMBOLS = "Symbols for retired OS builds may be unrecoverable once removed."
-    DEVICE_SUPPORT_COST = "Symbolicating crashes from this exact OS build needs a device on that build; old symbols may be unavailable."
 
 
 class BusyCandidateError(RuntimeError):
@@ -253,10 +202,6 @@ def fingerprint(path: Path, size: int | None = None) -> dict[str, int] | None:
         "modified_ns": stat.st_mtime_ns,
         "bytes": measured_size,
     }
-
-
-def gibibytes(value: int) -> str:
-    return f"{value / (1024 ** 3):.2f} GiB"
 
 
 def days_unchanged(path: Path, reference: dt.datetime | None = None) -> int | None:
@@ -1114,83 +1059,6 @@ def inspect_archives(home: Path) -> list[Candidate]:
 
 
 DEVICE_SUPPORT_PLATFORMS = ("iOS", "watchOS", "tvOS", "visionOS", "XROS")
-DEVICE_SUPPORT_NAME = re.compile(
-    r"(?:(?P<model>\S+)\s+)?(?P<version>\d+(?:\.\d+)+)\s+"
-    r"\([^)]+\)(?:\s+(?P<variant>.+))?"
-)
-DEVICE_MODEL_IDENTIFIER = re.compile(r"(?:iPhone|iPad|iPod|Watch|AppleTV|RealityDevice)\d+,\d+")
-DEVICE_TYPE_ROOTS = (
-    Path("/Library/Developer/CoreSimulator/Profiles/DeviceTypes"),
-    *(Path("/Applications/Xcode.app/Contents/Developer/Platforms") / platform
-      / "Library/Developer/CoreSimulator/Profiles/DeviceTypes"
-      for platform in ("iPhoneOS.platform", "AppleTVOS.platform", "WatchOS.platform", "XROS.platform")),
-)
-MAX_DEVICE_TYPE_PROFILES = 512
-MAX_DEVICE_TYPE_PLIST_BYTES = 1024 * 1024
-
-
-def device_type_plist(path: Path) -> dict[str, Any]:
-    """Optional, bounded display metadata; malformed catalogs must not break an audit."""
-    try:
-        if path.is_symlink() or not path.is_file():
-            return {}
-        with path.open("rb") as stream:
-            data = stream.read(MAX_DEVICE_TYPE_PLIST_BYTES + 1)
-        if len(data) > MAX_DEVICE_TYPE_PLIST_BYTES:
-            return {}
-        value = plistlib.loads(data)
-        return value if isinstance(value, dict) else {}
-    except Exception:
-        # XML and binary plist decoders raise several different malformed-input
-        # errors. This optional label source must never affect cleanup authority.
-        return {}
-
-
-def device_support_model_names(roots: Iterable[Path] | None = None) -> dict[str, str]:
-    """Read Apple model names offline; ambiguous identifiers intentionally stay raw."""
-    names: dict[str, set[str]] = {}
-    for root in DEVICE_TYPE_ROOTS if roots is None else roots:
-        try:
-            entries = []
-            for index, entry in enumerate(root.iterdir()):
-                if index >= MAX_DEVICE_TYPE_PROFILES:
-                    entries = []  # Do not resolve names from an incomplete catalog.
-                    break
-                entries.append(entry)
-        except OSError:
-            continue
-        for entry in sorted(entries):
-            try:
-                if entry.suffix != ".simdevicetype" or entry.is_symlink():
-                    continue
-            except OSError:
-                continue
-            info = device_type_plist(entry / "Contents/Info.plist")
-            profile = device_type_plist(entry / "Contents/Resources/profile.plist")
-            name = info.get("CFBundleName")
-            if (not isinstance(name, str) or not name.strip() or len(name) > 160
-                    or any(ord(char) < 32 or ord(char) == 127 for char in name)):
-                continue
-            represented = profile.get("representedModelIdentifiers", [])
-            models = represented if isinstance(represented, list) else []
-            for model in [profile.get("modelIdentifier"), *models]:
-                if isinstance(model, str) and DEVICE_MODEL_IDENTIFIER.fullmatch(model):
-                    names.setdefault(model, set()).add(name.strip())
-    return {model: next(iter(values)) for model, values in names.items() if len(values) == 1}
-
-
-def device_support_label(platform: str, folder: str, model_names: dict[str, str]) -> str:
-    match = DEVICE_SUPPORT_NAME.fullmatch(folder)
-    if match and match["model"] in model_names:
-        # Keep the original OS/build/variant suffix intact. This is display-only;
-        # retention and mutation identity still use the original folder/model.
-        return PolicyMessages.DEVICE_SUPPORT_LABEL.format(
-            name=model_names[match["model"]], platform=platform,
-            release=folder[match.end("model"):].strip(),
-        )
-    return PolicyMessages.DEVICE_SUPPORT_FALLBACK.format(platform=platform, folder=folder)
-
-
 def inspect_device_support(home: Path, model_names: dict[str, str] | None = None) -> list[Candidate]:
     candidates: list[Candidate] = []
     names = device_support_model_names() if model_names is None else model_names
@@ -2421,35 +2289,6 @@ def perform_audit(args: argparse.Namespace) -> dict[str, Any]:
         "bytes_by_risk": bytes_by_risk,
         "candidates": [item.as_dict() for item in candidates],
     }
-
-
-def markdown_report(payload: dict[str, Any]) -> str:
-    candidates = payload["candidates"]
-    lines = [
-        "# Mac cleanup audit",
-        "",
-        f"Created: {payload['created_at']}",
-        "",
-        "No cleanup has been performed. Candidate sizes are not additive on APFS.",
-        "",
-        "| ID | Category | Risk | Recoverable | Candidate | Action |",
-        "|---|---|---:|---:|---|---|",
-    ]
-    for item in candidates:
-        lines.append(
-            f"| `{item['id']}` | {item['category']} | {item['risk']} | "
-            f"{gibibytes(item['bytes'])} | {item['label']} | {item['action']} |"
-        )
-    lines.extend(
-        [
-            "",
-        f"Actionable candidate size: **{gibibytes(payload.get('actionable_bytes', 0))}**",
-        f"Preserve/review size: **{gibibytes(payload.get('bytes_by_risk', {}).get('preserve', 0))}**",
-            "",
-            "Review each item’s evidence and regeneration cost before approving exact IDs.",
-        ]
-    )
-    return "\n".join(lines) + "\n"
 
 
 def process_uses_path(path: Path) -> bool:
