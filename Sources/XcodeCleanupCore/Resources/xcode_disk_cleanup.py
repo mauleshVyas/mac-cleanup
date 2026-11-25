@@ -1234,6 +1234,7 @@ def completed_artifact_candidates(
     maximum_bytes: int | None = None,
     excluded_paths: list[str] | None = None,
     completed_moves: dict[str, tuple[int, int]] | None = None,
+    keeping: dict[str, str] | None = None,
 ) -> list[Candidate]:
     if not root.is_dir() or root.is_symlink():
         return []
@@ -1273,6 +1274,17 @@ def completed_artifact_candidates(
         if pair[1] >= max(MIN_COMPLETED_ARTIFACT_AGE_SECONDS, minimum_age_hours * 3600)
         and not path_is_excluded(str(pair[0]), exclusions)
     ]
+    # Explanations only, never an input to apply. Reuse this exact inventory;
+    # do not walk the workspace again or infer safety from a folder name.
+    if keeping is not None:
+        keeping.update((artifact.name, "incomplete") for artifact in artifacts)
+        for index, (artifact, age) in enumerate(completed):
+            keeping[artifact.name] = (
+                "excluded" if path_is_excluded(str(artifact), exclusions) else
+                "retained" if index < keep_latest else
+                "recent" if age < max(MIN_COMPLETED_ARTIFACT_AGE_SECONDS, minimum_age_hours * 3600)
+                else "unverified"
+            )
 
     if not eligible:
         return []
@@ -1330,9 +1342,14 @@ def completed_artifact_candidates(
             if not already_moved:
                 selected.append((artifact, age))
         eligible = selected
+        if keeping is not None:
+            for artifact in measured_artifacts:
+                keeping[artifact.name] = "withinBudget"
 
     candidates: list[Candidate] = []
     for artifact, age in eligible:
+        if keeping is not None:
+            keeping.pop(artifact.name, None)
         evidence = [
             PolicyMessages.COMPLETION_MARKER,
             PolicyMessages.UNCHANGED_AGE.format(hours=age // 3600),
@@ -1363,6 +1380,7 @@ def inspect_build_mcp(
     project_policies: dict[str, dict[str, Any]] | None = None,
     excluded_paths: list[str] | None = None,
     workspace_summaries: list[dict[str, Any]] | None = None,
+    kept_by_workspace: dict[str, dict[str, str]] | None = None,
 ) -> list[Candidate]:
     candidates: list[Candidate] = []
     projects = validate_project_policies({} if project_policies is None else project_policies)
@@ -1401,6 +1419,7 @@ def inspect_build_mcp(
                 )
 
             test_root = workspace / "test-products"
+            keeping = {} if kept_by_workspace is not None and effective["maximum_bytes"] is not None else None
             test_candidates = completed_artifact_candidates(
                     root=test_root,
                     provider_id=provider_id,
@@ -1416,7 +1435,10 @@ def inspect_build_mcp(
                     minimum_age_hours=effective["minimum_age_hours"],
                     maximum_bytes=effective["maximum_bytes"],
                     excluded_paths=excluded_paths,
+                    keeping=keeping,
                 )
+            if keeping is not None:
+                kept_by_workspace[project_id] = keeping
             candidates.extend(test_candidates)
             if workspace_summaries is not None and not test_root.is_symlink():
                 measured = directory_measurement(test_root)
@@ -2226,6 +2248,7 @@ def perform_audit(args: argparse.Namespace) -> dict[str, Any]:
     runtimes = runtime_inventory()
     open_paths = open_file_paths()
     workspaces: list[dict[str, Any]] = []
+    kept_by_workspace: dict[str, dict[str, str]] = {}
     emit_stage(args, "caches")
     candidates = [
         *inspect_known_caches(home),
@@ -2264,7 +2287,7 @@ def perform_audit(args: argparse.Namespace) -> dict[str, Any]:
     candidates += [
         *inspect_build_mcp(home, keep_latest=policy["keep_latest"], minimum_age_hours=policy["minimum_age_hours"],
                            project_policies=policy["project_policies"], excluded_paths=policy["excluded_paths"],
-                           workspace_summaries=workspaces),
+                           workspace_summaries=workspaces, kept_by_workspace=kept_by_workspace),
         *inspect_project_builds(scan_roots, home),
     ]
     emit_stage(args, "codex")
@@ -2288,6 +2311,7 @@ def perform_audit(args: argparse.Namespace) -> dict[str, Any]:
         "applications": str(applications),
         "cleanup_policy": policy,
         "test_product_workspaces": workspaces,
+        "kept_test_bundles": kept_by_workspace,
         "storage_measurements": measurements,
         "measurement_warnings": measurement_warnings,
         "scan_issues": _AUDIT_ISSUES.get() or [],

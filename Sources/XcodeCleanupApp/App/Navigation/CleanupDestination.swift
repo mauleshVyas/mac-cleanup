@@ -12,6 +12,7 @@ enum CleanupDestination: String, CaseIterable, Identifiable {
     case guidance
     case smartCleanup
     case developer
+    case projectBundles
     case caches
     case logs
     case largeFiles
@@ -29,6 +30,7 @@ enum CleanupDestination: String, CaseIterable, Identifiable {
         case .guidance: AppStrings.scanGuidance
         case .smartCleanup: AppStrings.smartCleanup
         case .developer: AppStrings.developer
+        case .projectBundles: AppStrings.budgetReviewTitle
         case .caches: AppStrings.caches
         case .logs: AppStrings.logs
         case .largeFiles: AppStrings.largeFiles
@@ -46,6 +48,7 @@ enum CleanupDestination: String, CaseIterable, Identifiable {
         case .guidance: "questionmark.circle"
         case .smartCleanup: "sparkles"
         case .developer: "hammer"
+        case .projectBundles: "shippingbox"
         case .caches: "shippingbox"
         case .logs: "doc.text.magnifyingglass"
         case .largeFiles: "doc.badge.ellipsis"

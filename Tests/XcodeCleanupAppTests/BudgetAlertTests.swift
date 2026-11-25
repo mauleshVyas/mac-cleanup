@@ -1,0 +1,146 @@
+//
+//  BudgetAlertTests.swift
+//  Mac Cleanup
+//
+//  Created by Maulesh Vyas on 25/11/2026.
+//
+import Testing
+import UserNotifications
+@testable import XcodeCleanupApp
+@testable import XcodeCleanupCore
+
+private actor CaptureAlerts: StorageNotificationDelivery {
+    private(set) var receipts: [String: BudgetAlertRoute] = [:]
+    func isAuthorized() async -> Bool { true }
+    func send(id: String, title: String, body: String, route: BudgetAlertRoute?) async throws {
+        if let route { receipts[id] = route }
+    }
+}
+
+@MainActor
+struct BudgetAlertTests {
+    @Test func onlyExplicitBudgetResponsesCanNavigate() throws {
+        let route = try #require(BudgetAlertRoute("mobilebuildmcp:project:branch"))
+        let content = UNMutableNotificationContent()
+        route.attach(to: content)
+        #expect(BudgetAlertRoute.notificationCategory.actions.map(\.identifier) == [BudgetAlertRoute.reviewAction])
+        #expect(BudgetAlertRoute(content: content, action: UNNotificationDefaultActionIdentifier) == route)
+        #expect(BudgetAlertRoute(content: content, action: BudgetAlertRoute.reviewAction) == route)
+        #expect(BudgetAlertRoute(content: content, action: UNNotificationDismissActionIdentifier) == nil)
+        #expect(BudgetAlertRoute(content: content, action: "unknown") == nil)
+        content.categoryIdentifier = ""
+        #expect(BudgetAlertRoute(content: content, action: BudgetAlertRoute.reviewAction) == nil)
+        content.categoryIdentifier = BudgetAlertRoute.category
+        for id in ["", "mobilebuildmcp:", "other:demo", "mobilebuildmcp:..", "mobilebuildmcp:a/b"] {
+            content.userInfo = [BudgetAlertRoute.workspaceKey: id]
+            #expect(BudgetAlertRoute(content: content, action: BudgetAlertRoute.reviewAction) == nil)
+        }
+    }
+
+    #if DEBUG
+    private let id = BudgetReviewFixture.id
+    private func fixture(measured: Int = BudgetReviewFixture.maximum * 2) throws
+        -> (CleanupModel, FakeCleanup, CaptureAlerts, BudgetAlertRoute) {
+        let suite = "mac-cleanup-budget-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        // Volatile suite: never touch real user configuration or send system alerts.
+        let fake = try FakeCleanup(auditData: BudgetReviewFixture.data(measured: measured))
+        let alerts = CaptureAlerts()
+        let model = CleanupModel(defaults: defaults, service: fake, notificationDelivery: alerts,
+            loadPersistedData: false, startMonitoring: false, storage: MenuBarStorage(capacityReader: { (nil, nil) }))
+        model.preferences.projectPolicies[id] = ProjectRetentionPolicy(maximumBytes: UInt64(BudgetReviewFixture.maximum))
+        defaults.removePersistentDomain(forName: suite)
+        return (model, fake, alerts, try #require(BudgetAlertRoute(id)))
+    }
+
+    @Test func duplicateLegacyIDsAcrossPathsAndExcludedBundlesCannotBeApproved() throws {
+        var object = try #require(JSONSerialization.jsonObject(with: BudgetReviewFixture.data()) as? [String: Any])
+        var rows = try #require(object["candidates"] as? [[String: Any]])
+        var duplicate = rows[0]
+        duplicate["path"] = "/private/tmp/unrelated"
+        rows.append(duplicate)
+        object["candidates"] = rows
+        let payload = try JSONDecoder().decode(AuditPayload.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(ProjectBundleFindings(payload: payload, id: id, preferences: CleanupPreferences()) == nil)
+        let valid = try JSONDecoder().decode(AuditPayload.self, from: BudgetReviewFixture.data())
+        var preferences = CleanupPreferences()
+        preferences.excludedPaths = [try #require(rows[0]["path"] as? String)]
+        let scoped = try #require(ProjectBundleFindings(payload: valid, id: id, preferences: preferences))
+        #expect(scoped.eligible.count == 1 && scoped.keeping.contains { $0.reason == AppStrings.bundleKeepingReason("excluded") })
+    }
+
+    @Test func crossingSendsExactRouteAndColdOpenStartsOnlyAReadOnlyScan() async throws {
+        let (model, fake, alerts, route) = try fixture(measured: BudgetReviewFixture.maximum)
+        model.preferences.notificationsEnabled = true
+        model.preferences.budgetAlertsEnabled = true
+        model.openBudgetAlert(route)
+        await model.scanTask?.value
+        #expect(model.destination == .projectBundles && model.projectBundleFindings(for: id)?.eligible.isEmpty == true)
+        #expect(await alerts.receipts.isEmpty)
+        let second = try FakeCleanup(auditData: BudgetReviewFixture.data())
+        await fake.replaceSession(second.session)
+        model.scan()
+        await model.scanTask?.value
+        let delivered = await alerts.receipts
+        #expect(delivered.count == 1 && delivered.values.first == route)
+        model.openBudgetAlert(try #require(delivered.values.first))
+        #expect(model.projectBundleFindings(for: id)?.eligible.count == 2)
+        #expect(model.presentedReview == nil && model.scanTask == nil)
+        #expect(await fake.appliedIDs.isEmpty)
+    }
+
+    @Test func exactSubsetNeverInheritsOtherProviderOrKeepingOrGlobalSelection() async throws {
+        let (model, fake, _, route) = try fixture()
+        model.scan()
+        await model.scanTask?.value
+        let other = try #require(model.candidates.first { $0.id.hasPrefix("xcodebuildmcp:") && $0.isRecommended })
+        model.toggleSelection(other)
+        model.openBudgetAlert(route)
+        let snapshot = try #require(model.projectBundleFindings(for: id))
+        #expect(snapshot.keeping.map(\.name) == ["busy.xctestproducts", "newest.xctestproducts", "today.xctestproducts", "unfinished.xctestproducts"])
+        #expect(snapshot.eligible.count == 2)
+        let row = try #require(snapshot.eligible.first)
+        model.reviewProjectBundles(id: id, chosen: [row.id, other.id])
+        #expect(model.presentedReview == nil)
+        model.reviewProjectBundles(id: id, chosen: [row.id])
+        let first = try #require(model.presentedReview)
+        #expect(first.candidates == [row] && first.scope == .projectBundles(id) && model.isCurrent(first))
+        model.presentedReview = nil // Cancel leaves original checked group intact.
+        #expect(model.selectedIDs == [other.id] && model.cleanupTask == nil)
+        #expect(!model.applyReviewedSelection(first, allowIrreversible: false))
+        #expect(await fake.appliedIDs.isEmpty)
+        model.reviewProjectBundles(id: id, chosen: [row.id])
+        let approved = try #require(model.presentedReview)
+        #expect(!model.applyReviewedSelection(approved, allowIrreversible: true))
+        #expect(model.applyReviewedSelection(approved, allowIrreversible: false))
+        await model.cleanupTask?.value
+        #expect(await fake.appliedIDs == [[row.id]])
+    }
+
+    @Test func alertWaitsForOpenReviewAndRevalidatesAnExpiredScan() async throws {
+        let (model, fake, _, route) = try fixture()
+        model.scan()
+        await model.scanTask?.value
+        model.selectRecommended()
+        model.presentSelectedReview()
+        let original = try #require(model.presentedReview)
+        let selection = model.selectedIDs
+        model.openBudgetAlert(route)
+        #expect(model.pendingBudgetRoute == route && model.presentedReview?.id == original.id)
+        model.presentedReview = nil
+        model.scanCompletedAt = .distantPast
+        model.resumeBudgetAlert()
+        #expect(model.scanTask != nil && model.pendingBudgetRoute == nil)
+        await model.scanTask?.value
+        #expect(model.destination == .projectBundles && model.selectedIDs == selection)
+        model.openBudgetAlert(try #require(BudgetAlertRoute("mobilebuildmcp:removed")))
+        #expect(model.projectBundleFindings(for: "mobilebuildmcp:removed") == nil)
+        #expect(model.presentedReview == nil)
+        model.preferences.projectPolicies[id] = nil
+        model.openBudgetAlert(route)
+        await model.scanTask?.value
+        #expect(model.projectBundleFindings(for: id) == nil)
+        #expect(await fake.appliedIDs.isEmpty)
+    }
+    #endif
+}

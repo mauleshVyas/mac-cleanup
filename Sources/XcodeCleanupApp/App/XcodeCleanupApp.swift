@@ -1,8 +1,53 @@
 import AppKit
 import SwiftUI
+import UserNotifications
 import XcodeCleanupCore
 
-private final class CleanupAppDelegate: NSObject, NSApplicationDelegate {
+private final class CleanupAppDelegate: NSObject, NSApplicationDelegate, ObservableObject, UNUserNotificationCenterDelegate {
+    struct OpenRequest: Equatable { let id = UUID(); let route: BudgetAlertRoute }
+    @Published var openRequest: OpenRequest?
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.setNotificationCategories([BudgetAlertRoute.notificationCategory])
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        // A budget crossing may be reported by a manual scan while the app is frontmost.
+        notification.request.content.categoryIdentifier == BudgetAlertRoute.category ? [.banner, .list] : []
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            didReceive response: UNNotificationResponse) async {
+        guard let route = BudgetAlertRoute(content: response.notification.request.content,
+                                         action: response.actionIdentifier) else { return }
+        await MainActor.run { openRequest = OpenRequest(route: route) }
+    }
+
+    #if DEBUG
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Exercise the cold-launch scene handoff without requesting permission or sending a real alert.
+        if ProcessInfo.processInfo.environment["MAC_CLEANUP_QA_RESULT"] == "budget-alert" {
+            if ProcessInfo.processInfo.environment["MAC_CLEANUP_QA_BANNER"] == "1" {
+                Task { await BudgetReviewFixture.sendSystemAlertIfRequested() }
+            } else {
+                rehearseBudgetAlert()
+            }
+        }
+    }
+
+    func rehearseBudgetAlert() {
+        let content = UNMutableNotificationContent()
+        BudgetAlertRoute(BudgetReviewFixture.id)?.attach(to: content)
+        if let route = BudgetAlertRoute(content: content, action: BudgetAlertRoute.reviewAction) {
+            openRequest = OpenRequest(route: route)
+        }
+    }
+    #endif
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
@@ -29,6 +74,7 @@ private final class CleanupAppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct XcodeCleanupApp: App {
     @NSApplicationDelegateAdaptor(CleanupAppDelegate.self) private var appDelegate
+    @Environment(\.openWindow) private var openWindow
     @State private var model: CleanupModel = {
         #if DEBUG
         if let mode = ProcessInfo.processInfo.environment["MAC_CLEANUP_QA_RESULT"] {
@@ -45,8 +91,20 @@ struct XcodeCleanupApp: App {
             ContentView(model: model)
         }
         .defaultSize(width: 1_240, height: 820)
+        .onChange(of: appDelegate.openRequest, initial: true) {
+            guard let request = appDelegate.openRequest else { return }
+            appDelegate.openRequest = nil
+            model.openBudgetAlert(request.route)
+            openWindow(id: windowID)
+            NSApp.activate()
+        }
         .commands {
             CommandGroup(after: .appInfo) {
+                #if DEBUG
+                if ProcessInfo.processInfo.environment["MAC_CLEANUP_QA_RESULT"] == "budget-alert" {
+                    Button(AppStrings.reviewTestBundles) { appDelegate.rehearseBudgetAlert() }
+                }
+                #endif
                 QuickCleanupButton(model: model, windowID: windowID)
                     .keyboardShortcut("k", modifiers: [.command, .shift])
 
@@ -83,7 +141,7 @@ struct XcodeCleanupApp: App {
                 model.storage.freeSpaceText ?? AppStrings.menuStorageUnavailable
             ))
         }
-        .menuBarExtraStyle(.menu)
+        .menuBarExtraStyle(.window)
 
         Settings { CleanupSettingsView(model: model) }
     }

@@ -31,6 +31,27 @@ class BudgetTests(unittest.TestCase):
             home, project_policies={"mobilebuildmcp:demo": policy}, **kwargs
         ) if ":test-products:" in item.id]
 
+    def test_named_keeping_reasons_never_become_candidates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory).resolve()
+            root = home / "Library/Developer/MobileBuildMCP/workspaces/demo/test-products"
+            ages = {"newest": 1, "recent": 2, "middle": 50, "oldest": 100, "excluded": 60}
+            paths = {name: self.artifact(root, name, age) for name, age in ages.items()}
+            self.artifact(root, "unfinished", 200, completed=False)
+            keeping = {}
+            sizes = {root: 600, **{path: 100 for path in paths.values()}}
+            with mock.patch.object(ENGINE, "directory_measurement", side_effect=sizes.get):
+                found = self.inspect(home, self.policy(maximum=500, keep=1), kept_by_workspace=keeping,
+                                     excluded_paths=[str(paths["excluded"])])
+            self.assertEqual([item.path for item in found], [str(paths["oldest"])])
+            self.assertEqual(keeping["mobilebuildmcp:demo"], {
+                name + ".xctestproducts": reason for name, reason in [
+                    ("newest", "retained"), ("recent", "recent"), ("unfinished", "incomplete"),
+                    ("middle", "withinBudget"), ("excluded", "excluded")]})
+            with mock.patch.object(ENGINE, "directory_measurement", return_value=None):
+                self.assertEqual(self.inspect(home, self.policy(), kept_by_workspace=keeping), [])
+            self.assertEqual(keeping["mobilebuildmcp:demo"]["oldest.xctestproducts"], "unverified")
+
     def test_budget_selects_oldest_only_and_never_groups_root(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory).resolve()

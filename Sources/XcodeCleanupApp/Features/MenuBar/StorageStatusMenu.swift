@@ -39,57 +39,169 @@ struct StorageStatusMenu: View {
     let windowID: String
 
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        Text(storage.freeSpaceText ?? AppStrings.menuStorageUnavailable)
-        if model.isWorking {
-            Text(model.statusMessage)
-            if model.isScanning {
-                Button(AppStrings.cancelScan, action: model.cancelScan)
-                    .disabled(model.scanLifecycle.isCancelling)
+        VStack(alignment: .leading, spacing: 12) {
+            PopoverCapacity(storage: storage)
+            Divider()
+            PopoverGrowth(model: model) {
+                model.destination = .growth
+                showAppWindow()
             }
-        } else if model.auditSession != nil {
-            if model.isDiscoveryCurrent { Text(AppStrings.menuSafeEstimate(StorageFormat.bytes(model.recommendedBytes))) }
-            else { Text(AppStrings.freshScanRequired) }
-            Text(model.scanTimestampText)
-        } else {
-            Text(AppStrings.menuNoScan)
+            Divider()
+            PopoverScan(model: model, openReview: showAppWindow)
+            Divider()
+            PopoverFooter(model: model, openApp: showAppWindow)
         }
-
-        Divider()
-
-        Text(model.scheduleStatusText)
-        if model.preferences.scheduledChecksEnabled {
-            Text(AppStrings.nextCheckSummary(model.schedule.nextEligibleCheck))
-            Button(model.isSchedulePaused ? AppStrings.scheduleResume : AppStrings.schedulePause,
-                   action: model.toggleSchedulePause)
-        }
-        Button(AppStrings.whatGrew) {
-            model.destination = .growth
-            showAppWindow()
-        }
-        .disabled(model.isPresentingPrompt)
-
-        Divider()
-
-        QuickCleanupButton(model: model, windowID: windowID)
-        Button(AppStrings.menuOpenApp, action: showAppWindow)
-        Button(model.stagedHistoryError == nil ? AppStrings.menuStagedItems(model.stagedItems.count) : AppStrings.staged) {
-            model.destination = .staged
-            showAppWindow()
-        }
-        .disabled(model.isPresentingPrompt)
-
-        SettingsLink { Text(AppStrings.settings) }
-
-        Divider()
-
-        Button(AppStrings.menuQuit) { NSApp.terminate(nil) }
+        .padding(16)
+        .frame(width: 340, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .onAppear { storage.refresh() }
     }
 
     private func showAppWindow() {
+        dismiss()
         openWindow(id: windowID)
         NSApp.activate()
+    }
+}
+
+private struct PopoverCapacity: View {
+    let storage: MenuBarStorage
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(AppStrings.menuDiskSpace, systemImage: "internaldrive")
+                .font(.headline)
+            Text(storage.freeBytes.map { AppStrings.menuFreeSpace(StorageFormat.preciseBytes($0)) }
+                 ?? AppStrings.menuStorageUnavailable)
+                .font(.title2.weight(.semibold))
+            if let total = storage.totalBytes, total > 0 {
+                Text(AppStrings.menuTotalSpace(StorageFormat.bytes(total)))
+                    .font(.callout).foregroundStyle(.secondary)
+                if let free = storage.freeBytes, free <= total {
+                    ProgressView(value: Double(total - free), total: Double(total))
+                        .progressViewStyle(.linear)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct PopoverGrowth: View {
+    let model: CleanupModel
+    let openGrowth: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(AppStrings.menuGrowthTitle).font(.headline)
+                Spacer()
+                Button(AppStrings.whatGrew, action: openGrowth)
+                    .buttonStyle(.link)
+                    .disabled(model.isPresentingPrompt)
+            }
+            switch model.menuPopoverGrowth {
+            case let .increase(change, date):
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(change.measurement.label).lineLimit(2)
+                        Spacer()
+                        Text(AppStrings.sizeDelta(change)).fontWeight(.semibold)
+                            .fixedSize()
+                    }
+                    Text(AppStrings.menuGrowthSince(date)).font(.caption).foregroundStyle(.secondary)
+                }
+                .help(change.measurement.path)
+                .accessibilityElement(children: .combine)
+            case .needsBaseline: Text(AppStrings.menuGrowthNeedsBaseline).foregroundStyle(.secondary)
+            case .noMatches: Text(AppStrings.menuGrowthNoMatches).foregroundStyle(.secondary)
+            case .noIncrease: Text(AppStrings.menuGrowthNoIncrease).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private struct PopoverScan: View {
+    let model: CleanupModel
+    let openReview: () -> Void
+
+    var body: some View {
+        // Schedule the expiry itself, including when the panel is left open.
+        let interval = TimeInterval(MenuPopoverScanState.freshnessSeconds)
+        TimelineView(.periodic(from: model.scanCompletedAt ?? .now, by: interval)) { _ in
+            let state = model.menuPopoverScanState(at: .now)
+            VStack(alignment: .leading, spacing: 6) {
+                switch state {
+                case .missing: Text(model.menuLastAcceptedScanDate == nil ? AppStrings.menuNoScan : AppStrings.menuScanStale)
+                case .stale: Text(AppStrings.menuScanStale)
+                case .empty: Text(AppStrings.noQuickCandidates)
+                case let .ready(bytes): Text(AppStrings.menuSafeEstimateValue(StorageFormat.preciseBytes(bytes))).font(.headline)
+                case .busy:
+                    HStack {
+                        ProgressView().controlSize(.small).accessibilityHidden(true)
+                        Text(model.statusMessage)
+                    }
+                }
+                if let last = model.menuLastAcceptedScanDate {
+                    Text(AppStrings.scanTimestamp(AppStrings.date(last))).font(.caption).foregroundStyle(.secondary)
+                }
+                if state.action == .review, model.stagedHistoryError != nil {
+                    Text(AppStrings.stagedHistoryPaused).font(.caption)
+                }
+                if let action = state.action {
+                    Button(action == .review ? AppStrings.menuReviewSafe : AppStrings.scanNow) {
+                        if model.performMenuPopoverAction(action) { openReview() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.isPresentingPrompt || model.savedPreferencesUnreadable
+                              || !model.preferences.invalidProjectPolicyIDs.isEmpty
+                              || (action == .review && !model.canStartQuickCleanup))
+                    .accessibilityHint(action == .review ? AppStrings.menuReviewHint : AppStrings.scanningDetail)
+                } else if model.isScanning {
+                    Button(AppStrings.cancelScan, action: model.cancelScan)
+                        .disabled(model.scanLifecycle.isCancelling)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+private struct PopoverFooter: View {
+    let model: CleanupModel
+    let openApp: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(model.scheduleStatusText).font(.caption).foregroundStyle(.secondary)
+            if model.preferences.scheduledChecksEnabled {
+                Text(AppStrings.nextCheckSummary(model.schedule.nextEligibleCheck))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                Button(AppStrings.menuOpenApp, action: openApp)
+                Spacer()
+                Menu(AppStrings.menuMore) {
+                    if model.preferences.scheduledChecksEnabled {
+                        Button(model.isSchedulePaused ? AppStrings.scheduleResume : AppStrings.schedulePause,
+                               action: model.toggleSchedulePause)
+                    }
+                    Button(model.stagedHistoryError == nil ? AppStrings.menuStagedItems(model.stagedItems.count) : AppStrings.staged) {
+                        model.destination = .staged
+                        openApp()
+                    }
+                    .disabled(model.isPresentingPrompt)
+                    SettingsLink { Text(AppStrings.settings) }
+                    Divider()
+                    Button(AppStrings.menuQuit) { NSApp.terminate(nil) }
+                }
+                .fixedSize()
+            }
+        }
     }
 }
 

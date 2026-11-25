@@ -10,6 +10,8 @@ final class CleanupModel {
     var selectedIDs: Set<String> = []
     var stagedItems: [StagedTrashItem]
     var destination: CleanupDestination = .overview
+    var budgetWorkspaceID: String?
+    var pendingBudgetRoute: BudgetAlertRoute?
     var filter: CleanupFilter = .all
     var sort: CandidateSort = .size
     var searchText = ""
@@ -151,34 +153,46 @@ final class CleanupModel {
             && scannedPreferences?.hasSameDiscoveryPolicy(as: preferences) == true
     }
 
+    func canReuseRecentAudit(at now: Date = .now) -> Bool {
+        guard isDiscoveryCurrent, let lastScanCompletedAt, let scanCompletedAt else { return false }
+        let age = now.timeIntervalSince(scanCompletedAt)
+        return age >= 0 && age < Double(MenuPopoverScanState.freshnessSeconds)
+            && lastScanCompletedAt.duration(to: .now) < .seconds(MenuPopoverScanState.freshnessSeconds)
+    }
+
     func scan() {
         runScan(forQuickCleanup: false)
     }
 
-    func requestQuickCleanup() {
+    func requestQuickCleanup(scanIfNeeded: Bool = true) {
         guard canStartQuickCleanup else { return }
+        let reuse = canReuseRecentAudit()
+        guard reuse || scanIfNeeded else { return }
         destination = .smartCleanup
         searchText = ""
         filter = .all
 
         // Audit classifications get stale. Only reuse a very recent scan; the
         // apply engine will still revalidate every path before moving it.
-        if isDiscoveryCurrent, let lastScanCompletedAt,
-           lastScanCompletedAt.duration(to: .now) < .seconds(120) {
+        if reuse {
             presentQuickReview()
         } else {
             runScan(forQuickCleanup: true)
         }
     }
 
-    private func runScan(forQuickCleanup: Bool, scheduled: Bool = false) {
+    func scanPreservingSelection() {
+        runScan(forQuickCleanup: false, preserveSelection: true)
+    }
+
+    private func runScan(forQuickCleanup: Bool, scheduled: Bool = false, preserveSelection: Bool = false) {
         guard !isWorking, !isPresentingPrompt else { return }
         guard !savedPreferencesUnreadable else { statusMessage = AppStrings.preferencesPaused; return }
         guard preferences.invalidProjectPolicyIDs.isEmpty else {
             statusMessage = AppStrings.invalidProjectRules
             return
         }
-        let retainedSelection = forQuickCleanup ? Set(selectedCandidates) : []
+        let retainedSelection = forQuickCleanup || preserveSelection || destination == .projectBundles ? Set(selectedCandidates) : []
         guard let runID = scanLifecycle.begin() else { return }
         isWorking = true
         scanStage = .preparing
@@ -376,6 +390,9 @@ final class CleanupModel {
             let targets = selectedCandidates
             return Set(targets.map(\.id)) == selectedIDs ? targets : []
         case .row: return candidates.filter { $0.id == review.candidates.first?.id }
+        case .projectBundles(let id):
+            let chosen = Set(review.candidates.map(\.id))
+            return projectBundleFindings(for: id)?.eligible.filter { chosen.contains($0.id) } ?? []
         }
     }
 
@@ -669,7 +686,8 @@ final class CleanupModel {
             guard notificationDecisions().contains(decision) else { continue }
             do {
                 try await notificationDelivery.send(id: "mac-cleanup." + decision.id,
-                    title: AppStrings.notificationTitle(decision.kind), body: AppStrings.notificationBody(decision))
+                    title: AppStrings.notificationTitle(decision.kind), body: AppStrings.notificationBody(decision),
+                    route: decision.kind == .workspaceBudget ? BudgetAlertRoute(decision.workspaceID) : nil)
                 notificationState.recordSuccessfulDelivery(decision, at: .now)
             } catch { settingsMessage = AppStrings.notificationFailed(error.localizedDescription) }
         }

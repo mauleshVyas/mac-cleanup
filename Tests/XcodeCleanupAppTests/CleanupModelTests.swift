@@ -13,6 +13,7 @@ private enum FixtureError: Error { case expected }
 
 actor FakeCleanup: CleanupOperations {
     let session: AuditSession
+    private var nextSession: AuditSession?
     var delayed = false
     var applyOutcome: ApplyOutcome?
     var recheckOutcome: ScanRecheck?
@@ -29,6 +30,7 @@ actor FakeCleanup: CleanupOperations {
                                reportURL: directory.appendingPathComponent("report.md"), freeBytes: 100, totalBytes: 1000)
     }
     func delayNext() { delayed = true }
+    func replaceSession(_ session: AuditSession) { nextSession = session }
     func setOutcome(_ value: ApplyOutcome) { applyOutcome = value }
     func setRecheckOutcome(_ value: ScanRecheck) { recheckOutcome = value }
     func complete() { continuation?.resume(returning: session); continuation = nil }
@@ -41,7 +43,7 @@ actor FakeCleanup: CleanupOperations {
                 events.yield(())
             }
         }
-        return session
+        return nextSession ?? session
     }
     func recheck(_ issue: ScanIssue, preferences: CleanupPreferences,
                  progress: @escaping @Sendable (ScanStage) -> Void) async throws -> ScanRecheck {
@@ -62,7 +64,7 @@ private actor FakeNotifications: StorageNotificationDelivery {
     var sent: [String] = []
     func isAuthorized() async -> Bool { true }
     func setFailure(_ value: Bool) { fail = value }
-    func send(id: String, title: String, body: String) async throws {
+    func send(id: String, title: String, body: String, route: BudgetAlertRoute?) async throws {
         if fail { throw FixtureError.expected }
         sent.append(id)
     }

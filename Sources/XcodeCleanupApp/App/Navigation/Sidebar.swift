@@ -16,6 +16,9 @@ struct Sidebar: View {
             SidebarRow(destination: .growth, count: nil)
 
             Section(AppStrings.cleanupSection) {
+                if model.budgetWorkspaceID != nil {
+                    SidebarRow(destination: .projectBundles, count: nil)
+                }
                 SidebarRow(
                     destination: .smartCleanup,
                     count: model.candidates(for: .smartCleanup).count

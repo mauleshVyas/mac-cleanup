@@ -126,6 +126,8 @@ public struct AuditPayload: Codable, Sendable {
     public let candidates: [CleanupCandidate]
     public let storageMeasurements: [StorageMeasurement]?
     public let testProductWorkspaces: [TestProductWorkspace]?
+    /// Diagnostic bundle names and reasons; never a source of cleanup targets.
+    public let keptTestBundles: [String: [String: String]]?
     public let measurementWarnings: [String]?
     public let scanIssues: [ScanIssue]?
 
@@ -141,6 +143,7 @@ public struct AuditPayload: Codable, Sendable {
         case candidates
         case storageMeasurements = "storage_measurements"
         case testProductWorkspaces = "test_product_workspaces"
+        case keptTestBundles = "kept_test_bundles"
         case measurementWarnings = "measurement_warnings"
         case scanIssues = "scan_issues"
     }

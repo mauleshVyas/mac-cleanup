@@ -44,7 +44,7 @@ struct ContentView: View {
                 }
                 .navigationTitle(model.destination.title)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if model.destination != .staged { CandidateSelectionBar(model: model) }
+                    if model.destination != .staged && model.destination != .projectBundles { CandidateSelectionBar(model: model) }
                 }
                 .toolbar { toolbar }
         }
@@ -77,11 +77,12 @@ struct ContentView: View {
             model.searchText = ""
             model.filter = .all
         }
+        .onChange(of: model.isWorking || model.isPresentingPrompt, initial: true) { model.resumeBudgetAlert() }
     }
 
     @ViewBuilder
     private func searchableDetail(searchText: Binding<String>) -> some View {
-        if model.auditSession != nil && model.destination != .overview && model.destination != .staged && model.destination != .growth && model.destination != .guidance {
+        if model.auditSession != nil && ![.overview, .staged, .growth, .guidance, .projectBundles].contains(model.destination) {
             detail.searchable(text: searchText, placement: .toolbar, prompt: AppStrings.searchCandidates)
         } else {
             detail
@@ -97,6 +98,9 @@ struct ContentView: View {
             actions: { Button(AppStrings.openTrash, action: model.openTrash) }
         } else if model.destination == .staged {
             StagedItemsView(model: model)
+        } else if model.destination == .projectBundles, let id = model.budgetWorkspaceID {
+            ProjectBundleReviewView(model: model, workspaceID: id)
+                .id(id)
         } else if model.auditSession == nil && model.isWorking {
             Spacer()
         } else if model.auditSession == nil {

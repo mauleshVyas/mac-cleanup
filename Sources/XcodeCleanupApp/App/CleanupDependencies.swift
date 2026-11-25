@@ -23,17 +23,18 @@ extension CleanupService: CleanupOperations {}
 
 protocol StorageNotificationDelivery: Sendable {
     func isAuthorized() async -> Bool
-    func send(id: String, title: String, body: String) async throws
+    func send(id: String, title: String, body: String, route: BudgetAlertRoute?) async throws
 }
 
 struct SystemStorageNotificationDelivery: StorageNotificationDelivery {
     func isAuthorized() async -> Bool {
         await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized
     }
-    func send(id: String, title: String, body: String) async throws {
+    func send(id: String, title: String, body: String, route: BudgetAlertRoute?) async throws {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
+        route?.attach(to: content)
         try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 }

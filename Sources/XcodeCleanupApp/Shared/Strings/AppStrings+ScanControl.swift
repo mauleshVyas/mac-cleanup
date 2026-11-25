@@ -88,7 +88,7 @@ extension AppStrings {
         case .lowSpace: lowSpaceMessage(menuFreeSpace(StorageFormat.bytes(decision.bytes)))
         case .cleanupOpportunity: cleanupSuggestionMessage(StorageFormat.bytes(decision.bytes))
         case .workspaceBudget:
-            "\(decision.workspaceName ?? projectBudgets): \(StorageFormat.bytes(decision.bytes)) measured against a \(StorageFormat.bytes(decision.thresholdBytes)) budget. Review protected bundles before cleanup."
+            "\(decision.workspaceName ?? projectBudgets): \(StorageFormat.bytes(decision.bytes)) measured against a \(StorageFormat.bytes(decision.thresholdBytes)) budget. Open to review eligible and kept test bundles."
         }
     }
 }

@@ -151,7 +151,7 @@ struct CleanupReviewSheet: View {
         switch review.scope {
         case .recommended: return AppStrings.moveSafeToTrash
         case .row: return AppStrings.moveOne
-        case .selection: return AppStrings.moveToTrash
+        case .selection, .projectBundles: return AppStrings.moveToTrash
         }
     }
 }

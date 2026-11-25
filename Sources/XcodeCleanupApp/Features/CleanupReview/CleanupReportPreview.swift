@@ -16,11 +16,15 @@ enum CleanupReportPreview {
     static func makeModel(mode: String) throws -> CleanupModel {
         guard let defaults = UserDefaults(suiteName: suite) else { throw PreviewError.disabled }
         defaults.removePersistentDomain(forName: suite)
-        let service = try PreviewOperations(selection: mode == "selection")
+        let budget = mode == "budget-alert"
+        let service = try PreviewOperations(selection: mode == "selection", budget: budget)
         let model = CleanupModel(defaults: defaults, service: service, notificationDelivery: PreviewNotifications(),
                                  loadPersistedData: false, startMonitoring: false,
                                  storage: MenuBarStorage(capacityReader: { (20 * 1024 * 1024 * 1024, 100 * 1024 * 1024 * 1024) }))
-        if mode == "selection" {
+        if budget {
+            model.preferences.projectPolicies[BudgetReviewFixture.id] = ProjectRetentionPolicy(maximumBytes: UInt64(BudgetReviewFixture.maximum))
+            return model
+        } else if mode == "selection" {
             model.destination = .caches
             model.scan()
             return model
@@ -61,7 +65,7 @@ enum CleanupReportPreview {
 private enum PreviewError: Error { case disabled }
 private struct PreviewOperations: CleanupOperations {
     let session: AuditSession
-    init(selection: Bool) throws {
+    init(selection: Bool, budget: Bool) throws {
         let candidates: [[String: Any]] = selection ? [
             ("cache", AppStrings.cleanupPreviewCache, false), ("other", AppStrings.cleanupPreviewOther, false),
             ("protected", AppStrings.cleanupPreviewProtected, true)
@@ -72,10 +76,11 @@ private struct PreviewOperations: CleanupOperations {
                     "reason": AppStrings.cleanupPreviewLabel, "evidence": [], "regeneration_cost": AppStrings.cleanupPreviewLabel,
                     "fingerprint": ["device": 1, "inode": index + 1, "uid": 501, "modified_ns": 3, "bytes": 1048576]]
         } : []
-        let payload = try JSONDecoder().decode(AuditPayload.self, from: JSONSerialization.data(withJSONObject: [
+        let data = try budget ? BudgetReviewFixture.data() : JSONSerialization.data(withJSONObject: [
             "schema_version": 2, "created_at": "fixture", "host": "fixture", "home": "/private/tmp/mac-cleanup-preview",
             "applications": "/Applications", "candidate_bytes": 0, "actionable_bytes": 0, "bytes_by_risk": [:], "candidates": candidates
-        ]))
+        ])
+        let payload = try JSONDecoder().decode(AuditPayload.self, from: data)
         let root = URL(fileURLWithPath: "/private/tmp/mac-cleanup-preview")
         session = AuditSession(payload: payload, directoryURL: root, auditURL: root.appendingPathComponent("audit.json"),
                                reportURL: root.appendingPathComponent("report.md"), freeBytes: 100, totalBytes: 1000)
@@ -104,6 +109,6 @@ private struct PreviewOperations: CleanupOperations {
 }
 private struct PreviewNotifications: StorageNotificationDelivery {
     func isAuthorized() async -> Bool { false }
-    func send(id: String, title: String, body: String) async throws { throw PreviewError.disabled }
+    func send(id: String, title: String, body: String, route: BudgetAlertRoute?) async throws { throw PreviewError.disabled }
 }
 #endif
