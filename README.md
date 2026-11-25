@@ -8,6 +8,16 @@ engine remains the foundation; version 2 expands it to the rest of the Mac.
 For contributors: [Architecture and code ownership](ARCHITECTURE.md) explains
 where a feature belongs, which layer can perform cleanup, and how to verify a change.
 
+### What changed in 2.7.0
+
+Open a project-budget alert and check or uncheck test bundles to see how large
+that workspace would be after the move. The solid bar shows the projected size,
+the hatched portion shows the checked bundles, and the vertical mark is the
+project budget. The same result is shown in text, including how far under or
+over budget you would land. Protected bundles have reason-specific icons and
+cannot be selected. **Review** still opens a confirmation; moving to Trash does
+not itself free disk space.
+
 ### What changed in 2.6.1
 
 Clicking a project-budget notification now opens that project's test bundles
@@ -172,6 +182,8 @@ It is not notarized, so macOS may block it on first launch. For recipients who
 trust this exact copy, see [Apple's guidance on opening unnotarized apps](https://support.apple.com/en-us/102445).
 For direct distribution without the unnotarized-software warning, use a
 [Developer ID Application signature and Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution/).
+The [Developer ID release runbook](Support/Developer-ID-Release.md) covers the
+separate command that submits to Apple and verifies the final ZIP.
 
 ## Test
 

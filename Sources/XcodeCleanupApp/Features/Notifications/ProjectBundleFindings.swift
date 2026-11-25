@@ -8,12 +8,30 @@ import Foundation
 import XcodeCleanupCore
 
 struct ProjectBundleFindings {
+    enum KeepingKind: String {
+        case retained, recent, incomplete, excluded, withinBudget, protected, unverified
+
+        var symbol: String {
+            switch self {
+            case .retained: "checkmark.shield"
+            case .recent: "clock"
+            case .incomplete: "hourglass"
+            case .excluded: "folder.badge.minus"
+            case .withinBudget: "target"
+            case .protected: "lock"
+            case .unverified: "questionmark.circle"
+            }
+        }
+    }
     struct Kept: Identifiable {
         var id: String { name }
         let name: String
         let reason: String
+        let kind: KeepingKind
     }
     let workspace: TestProductWorkspace
+    let measuredBytes: UInt64
+    let budgetBytes: UInt64
     let eligible: [CleanupCandidate]
     let keeping: [Kept]
 
@@ -28,7 +46,11 @@ struct ProjectBundleFindings {
               workspace.path == payload.home + "/Library/Developer/" + workspace.provider
                 + "/workspaces/" + workspace.name + "/test-products" else { return nil }
         self.workspace = workspace
-        var kept = (payload.keptTestBundles?[id] ?? [:]).mapValues(AppStrings.bundleKeepingReason)
+        measuredBytes = measured
+        budgetBytes = maximum
+        var kept = (payload.keptTestBundles?[id] ?? [:]).mapValues {
+            (AppStrings.bundleKeepingReason($0), KeepingKind(rawValue: $0) ?? .unverified)
+        }
         var ready: [CleanupCandidate] = []
         // Legacy IDs contain colons, which can also occur in workspace and file names.
         // The engine accepts IDs, so even a duplicate OUTSIDE this path is ambiguous.
@@ -40,15 +62,15 @@ struct ProjectBundleFindings {
                   row.id == provider + ":test-products:" + workspace.name + ":" + name else { continue }
             guard idCounts[row.id] == 1 else { return nil }
             if preferences.excludes(path: path) {
-                kept[name] = AppStrings.bundleKeepingReason("excluded")
+                kept[name] = (AppStrings.bundleKeepingReason("excluded"), .excluded)
             } else if kept[name] == nil, row.isRecommended, measured > maximum {
                 ready.append(row)
             } else if kept[name] == nil {
-                kept[name] = row.isRecommended ? AppStrings.bundleKeepingReason("withinBudget") : row.reason
+                kept[name] = row.isRecommended ? (AppStrings.bundleKeepingReason("withinBudget"), .withinBudget) : (row.reason, .protected)
             }
         }
         eligible = ready
-        keeping = kept.keys.sorted().map { Kept(name: $0, reason: kept[$0] ?? AppStrings.unverifiedBundle) }
+        keeping = kept.map { Kept(name: $0.key, reason: $0.value.0, kind: $0.value.1) }.sorted { $0.name < $1.name }
     }
 }
 

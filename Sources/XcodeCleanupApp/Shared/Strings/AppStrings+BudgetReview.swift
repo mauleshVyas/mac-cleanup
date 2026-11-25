@@ -4,6 +4,8 @@
 //
 //  Created by Maulesh Vyas on 25/11/2026.
 //
+import XcodeCleanupCore
+
 extension AppStrings {
     static let reviewTestBundles = "Review Test Bundles…"
     #if DEBUG
@@ -16,6 +18,17 @@ extension AppStrings {
     static let noKeptBundles = "No kept test bundles were reported."
     static let budgetUnavailable = "This alert no longer has a measured workspace with an active budget. No bundles are selected for cleanup."
     static let unverifiedBundle = "The scan could not verify that this bundle is eligible."
+    static let previewTrashFootnote = "Moving bundles to Trash changes this workspace’s size. It does not free disk space."
+    static let inconsistentBundleEstimate = "Workspace estimate unavailable: the selected sizes exceed the measured total."
+    static func projectedWorkspace(_ size: String, balance: WorkspaceBudgetProjection.Balance) -> String {
+        let status: String
+        switch balance {
+        case .under(let bytes): status = "\(StorageFormat.preciseBytes(bytes)) under budget"
+        case .over(let bytes): status = "\(StorageFormat.preciseBytes(bytes)) over budget"
+        case .atBudget: status = "at budget"
+        }
+        return "Estimated after move: \(size) in workspace · \(status)"
+    }
     static func bundleKeepingReason(_ code: String) -> String {
         switch code {
         case "incomplete": "Missing or unverified completion marker"

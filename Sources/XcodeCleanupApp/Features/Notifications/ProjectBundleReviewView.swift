@@ -43,12 +43,13 @@ private struct ProjectBundleChecklist: View {
     private var chosen: [CleanupCandidate] { findings.eligible.filter { !unchecked.contains($0.id) } }
 
     var body: some View {
+        let selection = chosen
+        let bytes = CleanupNotificationPolicy.totalBytes(selection.lazy.map(\.bytes))
         VStack(alignment: .leading, spacing: 10) {
-            Text(findings.workspace.name).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text(AppStrings.projectBundleSummary(findings.workspace.provider,
-                used: StorageFormat.bytes(findings.workspace.bytes ?? 0),
-                budget: StorageFormat.bytes(findings.workspace.maximumBytes ?? 0)))
-                .foregroundStyle(.secondary)
+            Label(findings.workspace.name, systemImage: "shippingbox")
+                .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            WorkspaceBudgetMeter(projection: .init(measured: findings.measuredBytes, budget: findings.budgetBytes,
+                                                    selected: bytes), provider: findings.workspace.provider)
             List {
                 Section(AppStrings.eligibleBundleHeading) {
                     if findings.eligible.isEmpty { Text(AppStrings.noEligibleBundles) }
@@ -66,16 +67,14 @@ private struct ProjectBundleChecklist: View {
                     if findings.keeping.isEmpty { Text(AppStrings.noKeptBundles) }
                     ForEach(findings.keeping) { item in
                         VStack(alignment: .leading) {
-                            Label(item.name, systemImage: "lock")
+                            Label(item.name, systemImage: item.kind.symbol)
                             Text(item.reason).foregroundStyle(.secondary)
                         }
                         .accessibilityElement(children: .combine)
                     }
                 }
             }
-            let selection = chosen
-            Button(AppStrings.reviewChosenBundles(selection.count,
-                StorageFormat.bytes(CleanupNotificationPolicy.totalBytes(selection.map(\.bytes))))) {
+            Button(AppStrings.reviewChosenBundles(selection.count, StorageFormat.bytes(bytes))) {
                 review(Set(selection.map(\.id)))
             }
             .buttonStyle(.borderedProminent)

@@ -4,6 +4,7 @@
 //
 //  Created by Maulesh Vyas on 25/11/2026.
 //
+import AppKit
 import Testing
 import UserNotifications
 @testable import XcodeCleanupApp
@@ -19,6 +20,18 @@ private actor CaptureAlerts: StorageNotificationDelivery {
 
 @MainActor
 struct BudgetAlertTests {
+    @Test(arguments: [
+        (12, 8, 5, 7, .under(1)), (12, 8, 3, 9, .over(1)), (12, 8, 4, 8, .atBudget),
+        (12, 8, 0, 12, .over(4)), (0, 8, 0, 0, .under(8)), (7, 8, 7, 0, .under(8)),
+        (5, 8, 6, nil, nil), (.max, .max - 1, 0, .max, .over(1))
+    ] as [(UInt64, UInt64, UInt64, UInt64?, WorkspaceBudgetProjection.Balance?)])
+    func workspaceEstimate(measured: UInt64, budget: UInt64, selected: UInt64, remaining: UInt64?,
+                           balance: WorkspaceBudgetProjection.Balance?) {
+        let preview = WorkspaceBudgetProjection(measured: measured, budget: budget, selected: selected)
+        #expect(preview.remaining == remaining)
+        #expect(preview.balance == balance)
+        #expect((0...1).contains(preview.fraction(budget)))
+    }
     @Test func windowConnectConsumesPendingOnceAndReceivesRepeatedLiveClicks() throws {
         let inbox = BudgetAlertHandoff()
         let first = try #require(BudgetAlertRoute("mobilebuildmcp:first"))
@@ -114,6 +127,10 @@ struct BudgetAlertTests {
         model.openBudgetAlert(route)
         let snapshot = try #require(model.projectBundleFindings(for: id))
         #expect(snapshot.keeping.map(\.name) == ["busy.xctestproducts", "newest.xctestproducts", "today.xctestproducts", "unfinished.xctestproducts"])
+        #expect(snapshot.keeping.map(\.kind) == [.protected, .retained, .recent, .incomplete])
+        for kind in snapshot.keeping.map(\.kind) + [.excluded, .withinBudget, .unverified] {
+            #expect(NSImage(systemSymbolName: kind.symbol, accessibilityDescription: nil) != nil)
+        }
         #expect(snapshot.eligible.count == 2)
         let row = try #require(snapshot.eligible.first)
         model.reviewProjectBundles(id: id, chosen: [row.id, other.id])

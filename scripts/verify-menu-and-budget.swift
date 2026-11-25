@@ -106,7 +106,17 @@ func run() throws {
     _ = try get("AXStaticText", "newest.xctestproducts")
     try expect(find("AXCheckBox", "unfinished") == nil, "Kept bundle was selectable")
     let older = try get("AXCheckBox", "older.xctestproducts")
-    if (attr(older, kAXValueAttribute) as? NSNumber)?.boolValue == true { try press(older) }
+    if (attr(older, kAXValueAttribute) as? NSNumber)?.boolValue == false { try press(older) }
+    _ = try get("AXStaticText", "6 MB in workspace · 2 MB over budget")
+    _ = try get("AXStaticText", "It does not free disk space")
+    try press(older)
+    _ = try get("AXStaticText", "7 MB in workspace · 3 MB over budget")
+    let oldest = try get("AXCheckBox", "oldest.xctestproducts")
+    try press(oldest)
+    _ = try get("AXStaticText", "8 MB in workspace · 4 MB over budget")
+    let empty = try get("AXButton", "Review 0 Bundles")
+    try expect((attr(empty, kAXEnabledAttribute) as? NSNumber)?.boolValue == false, "Empty review was enabled")
+    try press(oldest)
     try press(get("AXButton", "Review 1 Bundle"))
     _ = try get("AXSheet", "")
     _ = try get("AXStaticText", "/MobileBuildMCP/workspaces/Demo:QA/test-products/oldest.xctestproducts")

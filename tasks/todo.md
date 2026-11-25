@@ -109,3 +109,17 @@
 - On 2.6.0, Notification Center delivered the default click to the authorized fixture, but it remained on Overview. A later in-app rehearsal also failed: changing the delegate's published request did not reliably invoke the scene observer. The OS response now routes directly once the window opener is attached; early responses are buffered.
 - On the patched fixture, the default banner click opened Demo:QA. A second real banner's named action reopened the deliberately closed main window. In both runs a kept bundle was not selectable, narrowing the review yielded the exact MobileBuildMCP path, and cancelling performed no cleanup. The separate menu-bar review and its cancellation also passed both times.
 - 120 Swift tests passed (83 core, 31 app Swift Testing, 6 app XCTest) and all 104 scanner tests passed. The universal 2.6.1 (18) ZIP passed extraction, byte comparison, and strict ad-hoc signature verification. The real click was verified on this Mac using a separate fixture identity and synthetic files; a real notification launching a fully terminated app and spoken VoiceOver were not exercised.
+
+## Workspace budget preview and installed release
+
+- [x] Add a live after-move workspace projection and explain why each protected bundle is kept, without changing eligibility.
+- [x] Verify arithmetic, accessibility, checkbox-to-review behavior and cancellation with fixture data; run regressions.
+- [x] Package and verify the universal app, preserve the previous install, then replace it. Check real distribution prerequisites.
+- [x] Document the result, recovery path, and any unverified release or accessibility steps.
+
+### Verification review
+
+- On retry the volume had 10 GiB available. 83 core Swift tests, 32 app Swift Testing tests and 6 app XCTest tests passed, plus all 104 Python scanner tests. Budget projection cases include below, at and above budget, no selection, inconsistent totals and unsigned integer limits.
+- From the isolated native fixture, the projected workspace changed from 6 to 7 to 8 MB as the two boxes were unchecked. With neither checked, Review was disabled. Kept items exposed readable reasons but no checkboxes. With one item checked, the confirmation named its exact path; both this and the menu-bar safe review cancelled without applying changes. Repeated via a real Notification Center named action after closing the fixture window. These checks used accessibility roles and values, not spoken VoiceOver.
+- The arm64/x86_64 2.7.0 (19) archive is in `dist/share.AK1JZg/`. Both slices declare macOS 14.0 minimum. Strict signatures passed and the installed executable matched the archive. The installed 2.4.2 (14) was preserved, then atomically exchanged; 2.7.0 launched from /Applications with a window. Rollback: quit Mac Cleanup and restore the app from `dist/install-270.VhY9bN/Mac-Cleanup-2.4.2-build14-backup.zip` (extracted, compared and signature-checked). No cleanup of user data was performed.
+- Release signing is separate. The optional notarization command passed syntax, help, and argument-rejection checks. No valid Developer ID Application identity is available on this Mac: the local release is ad-hoc signed, not notarized. No submission, recipient-Mac launch, Intel runtime test or macOS 14 runtime test was performed.
