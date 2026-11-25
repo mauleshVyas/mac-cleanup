@@ -25,22 +25,31 @@ public struct CleanupReview: Identifiable, Sendable {
     public let id = UUID()
     public let auditURL: URL
     public let candidates: [CleanupCandidate]
-    public let isRecommendedOnly: Bool
+    public enum Scope: Sendable { case selection, row, recommended }
+    public let scope: Scope
+    public let requestsPermanentReview: Bool
+    public var isRecommendedOnly: Bool { scope == .recommended }
 
     public init?(auditURL: URL, candidates: [CleanupCandidate]) {
-        self.init(auditURL: auditURL, candidates: candidates, isRecommendedOnly: false)
+        self.init(auditURL: auditURL, candidates: candidates, scope: .selection)
     }
 
     /// Build a recoverable-only review independently of any manual selections.
     public static func recommended(auditURL: URL, candidates: [CleanupCandidate]) -> Self? {
-        Self(auditURL: auditURL, candidates: candidates.filter(\.isRecommended), isRecommendedOnly: true)
+        Self(auditURL: auditURL, candidates: candidates.filter(\.isRecommended), scope: .recommended)
     }
 
-    private init?(auditURL: URL, candidates: [CleanupCandidate], isRecommendedOnly: Bool) {
-        guard !candidates.isEmpty, candidates.allSatisfy(\.isActionable) else { return nil }
+    public init?(auditURL: URL, candidates: [CleanupCandidate], scope: Scope, requestsPermanentReview: Bool = false) {
+        guard !candidates.isEmpty, candidates.allSatisfy(\.isActionable),
+              Set(candidates.map(\.id)).count == candidates.count,
+              scope != .row || candidates.count == 1,
+              scope != .recommended || candidates.allSatisfy(\.isRecommended),
+              !requestsPermanentReview || (scope != .recommended && candidates.allSatisfy({ $0.action == "trash-path" }))
+        else { return nil }
         self.auditURL = auditURL
         self.candidates = candidates
-        self.isRecommendedOnly = isRecommendedOnly
+        self.scope = scope
+        self.requestsPermanentReview = requestsPermanentReview
     }
 
     public var trashCandidates: [CleanupCandidate] { candidates.filter { !$0.isIrreversible } }
@@ -57,7 +66,7 @@ public struct CleanupReview: Identifiable, Sendable {
         allowIrreversible: Bool
     ) -> [String]? {
         guard matches(auditURL: auditURL, candidates: candidates),
-              !isRecommendedOnly || !allowIrreversible,
+              !(isRecommendedOnly || requestsPermanentReview) || !allowIrreversible,
               allowIrreversible || irreversibleCandidates.isEmpty else { return nil }
         return self.candidates.map(\.id)
     }

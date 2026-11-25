@@ -35,7 +35,7 @@ struct ScanControlView: View {
         } else if let message = model.recheckMessage {
             Text(message).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16).background(.bar)
-        } else if model.auditSession != nil && !model.isDiscoveryCurrent {
+        } else if model.destination != .staged && model.auditSession != nil && !model.isDiscoveryCurrent {
             Label(AppStrings.freshScanRequired, systemImage: "exclamationmark.circle")
                 .font(.callout).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16).background(.bar)

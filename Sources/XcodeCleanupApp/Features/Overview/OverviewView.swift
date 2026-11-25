@@ -15,6 +15,7 @@ struct OverviewView: View {
     ]
 
     var body: some View {
+        let selection = CandidateActionSummary(model.selectedCandidates)
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 hero
@@ -33,15 +34,7 @@ struct OverviewView: View {
                         Text(AppStrings.topOpportunities)
                             .font(.title2.bold())
                         ForEach(model.topOpportunities) { candidate in
-                            CandidateRow(
-                                candidate: candidate,
-                                isSelected: model.selectedIDs.contains(candidate.id),
-                                isWorking: model.isWorking || !model.isDiscoveryCurrent,
-                                toggle: { model.toggleSelection(candidate) },
-                                reveal: { model.reveal(candidate) },
-                                exclude: { if let path = candidate.path { model.excludePath(path) } },
-                                guidance: { model.destination = .guidance }
-                            )
+                            CandidateRow(candidate: candidate, model: model, selection: selection)
                         }
                     }
                 }

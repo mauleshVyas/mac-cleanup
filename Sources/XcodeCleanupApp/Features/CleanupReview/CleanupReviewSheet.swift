@@ -16,7 +16,7 @@ struct CleanupReviewSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(review.isRecommendedOnly ? AppStrings.quickCleanupTitle : AppStrings.reviewCleanup)
+                Text(review.requestsPermanentReview ? AppStrings.permanentStepTitle : (review.isRecommendedOnly ? AppStrings.quickCleanupTitle : AppStrings.reviewCleanup))
                     .font(.title2.bold())
                     .accessibilityAddTraits(.isHeader)
                 Text(AppStrings.reviewSummary(
@@ -24,7 +24,7 @@ struct CleanupReviewSheet: View {
                     size: StorageFormat.bytes(review.bytes)
                 ))
                 .font(.headline)
-                Text(review.isRecommendedOnly ? AppStrings.quickReviewMessage : AppStrings.reviewOnlyMessage)
+                Text(review.requestsPermanentReview ? AppStrings.permanentStepDetail : (review.isRecommendedOnly ? AppStrings.quickReviewMessage : AppStrings.reviewOnlyMessage))
                     .foregroundStyle(.secondary)
                 if !review.trashCandidates.isEmpty {
                     Text(AppStrings.cleanupBusyReview).font(.caption).foregroundStyle(.secondary)
@@ -59,11 +59,11 @@ struct CleanupReviewSheet: View {
                         .foregroundStyle(.secondary)
                 }
                 HStack {
-                    Button(review.isRecommendedOnly ? AppStrings.cancel : AppStrings.backToSelection, role: .cancel) { dismiss() }
+                    Button(review.scope == .selection ? AppStrings.backToSelection : AppStrings.cancel, role: .cancel) { dismiss() }
                         .keyboardShortcut(.cancelAction)
                     Spacer()
                     if review.irreversibleCandidates.isEmpty {
-                        Button(review.isRecommendedOnly ? AppStrings.moveSafeToTrash : AppStrings.moveToTrash, role: .destructive) {
+                        Button(trashConfirmationTitle, role: .destructive) {
                             apply(allowIrreversible: false)
                         }
                         .disabled(!model.isCurrent(review))
@@ -142,8 +142,16 @@ struct CleanupReviewSheet: View {
     }
 
     private func apply(allowIrreversible: Bool) {
-        if model.applyReviewedSelection(review, allowIrreversible: allowIrreversible) {
-            dismiss()
+        // The model dismisses this review and may present the exact Trash receipts next.
+        _ = model.applyReviewedSelection(review, allowIrreversible: allowIrreversible)
+    }
+
+    private var trashConfirmationTitle: String {
+        if review.requestsPermanentReview { return AppStrings.stageAndContinue }
+        switch review.scope {
+        case .recommended: return AppStrings.moveSafeToTrash
+        case .row: return AppStrings.moveOne
+        case .selection: return AppStrings.moveToTrash
         }
     }
 }

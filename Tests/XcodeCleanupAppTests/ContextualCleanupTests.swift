@@ -1,0 +1,105 @@
+//
+//  ContextualCleanupTests.swift
+//  Mac Cleanup
+//
+//  Created by Maulesh Vyas on 25/11/2026.
+//
+import Foundation
+import Testing
+@testable import XcodeCleanupApp
+@testable import XcodeCleanupCore
+
+@MainActor
+struct ContextualCleanupTests {
+    @MainActor private struct Fixture {
+        let defaults: UserDefaults
+        let domain = UUID().uuidString
+        let service: FakeCleanup
+        let model: CleanupModel
+        init() async throws {
+            defaults = try #require(UserDefaults(suiteName: domain))
+            let inputs = [("a", "trash-path", "regenerable"), ("b", "trash-path", "regenerable"),
+                          ("sim", "simctl-delete-device", "destructive"), ("protected", "report-only", "preserve")]
+            let rows: [[String: Any]] = inputs.enumerated().map { index, input in
+                ["id": input.0, "category": "cache", "label": input.0, "path": "/fixture/" + input.0,
+                 "action": input.1, "risk": input.2, "reason": "fixture", "regeneration_cost": "fixture", "evidence": [],
+                 "bytes": 7, "fingerprint": ["device": 1, "inode": index + 1, "uid": 501, "modified_ns": 42, "bytes": 7]]
+            }
+            service = try FakeCleanup(auditData: JSONSerialization.data(withJSONObject: [
+                "schema_version": 2, "created_at": "fixture", "home": "/fixture", "host": "fixture", "applications": "/Apps",
+                "candidate_bytes": 28, "actionable_bytes": 21, "bytes_by_risk": [:], "candidates": rows
+            ]))
+            model = CleanupModel(defaults: defaults, service: service, loadPersistedData: false, startMonitoring: false,
+                                 storage: MenuBarStorage(capacityReader: { (100, 1000) }))
+            model.scan()
+            await model.scanTask?.value
+        }
+        func close() { defaults.removePersistentDomain(forName: domain) }
+        func item(_ id: String) throws -> CleanupCandidate { try #require(model.candidates.first { $0.id == id }) }
+        func receipt(_ id: String, inode: UInt64 = 1) -> StagedTrashItem {
+            StagedTrashItem(candidateID: id, label: id, path: "/fixture/Trash/" + id, logicalBytes: 7, device: 1,
+                           inode: inode, owner: 501, modifiedNanoseconds: 42, stagedAt: .now, originalPath: "/fixture/" + id,
+                           cleanupSessionID: "fixture")
+        }
+    }
+
+    @Test func rowOrGroupReviewMatchesTheClickedRowWithoutEditingTheSelection() async throws {
+        let f = try await Fixture(); defer { f.close() }
+        let model = f.model
+        model.selectedIDs = ["a", "b"]
+        model.presentCandidateAction(on: try f.item("a"))
+        let group = try #require(model.presentedReview)
+        #expect(group.candidates.map(\.id) == ["a", "b"])
+        model.selectedIDs.remove("a")
+        #expect(!model.isCurrent(group))
+        model.presentedReview = nil
+        model.presentCandidateAction(on: try f.item("a"))
+        let row = try #require(model.presentedReview)
+        #expect(row.candidates.map(\.id) == ["a"] && model.isCurrent(row))
+        model.presentedReview = nil
+        #expect(model.selectedIDs == ["b"])
+        model.presentCandidateAction(on: try f.item("protected"))
+        #expect(model.presentedReview == nil)
+        model.selectedIDs = ["a", "sim"]
+        model.presentCandidateAction(permanently: true)
+        #expect(model.presentedReview == nil)
+        model.presentCandidateAction(on: try f.item("sim"))
+        let mixed = try #require(model.presentedReview)
+        #expect(mixed.approvedIDs(auditURL: mixed.auditURL, candidates: mixed.candidates, allowIrreversible: false) == nil)
+        #expect(await f.service.appliedIDs.isEmpty)
+    }
+
+    @Test(arguments: ["complete", "normal-trash", "partial", "warning", "wrong-identity", "missing-receipt", "wrong-path"])
+    func onlyFullyTrackedExplicitRequestsOpenTheSecondReview(_ scenario: String) async throws {
+        let f = try await Fixture(); defer { f.close() }
+        let model = f.model
+        let old = f.receipt("older")
+        model.stagedItems = [old]
+        model.selectedStagedIDs = [old.id]
+        model.selectedIDs = ["b"]
+        let a = try f.item("a")
+        model.presentCandidateAction(on: a, permanently: scenario != "normal-trash")
+        let review = try #require(model.presentedReview)
+        let receipt = f.receipt("a", inode: scenario == "wrong-identity" ? 99 : 1)
+        var payload: [String: Any] = ["applied_at": "fixture", "note": "fixture",
+            "results": [["id": "a", "result": "moved-to-trash", "path": scenario == "wrong-path" ? old.path : receipt.path]]]
+        if scenario == "partial" { payload["failure"] = "partial fixture" }
+        let result = try JSONDecoder().decode(ApplyResult.self, from: JSONSerialization.data(withJSONObject: payload))
+        await f.service.setOutcome(ApplyOutcome(result: result, stagedItems: scenario == "missing-receipt" ? [] : [receipt],
+                                                trackingWarning: scenario == "warning" ? "fixture" : nil))
+        #expect(model.applyReviewedSelection(review, allowIrreversible: false))
+        await model.cleanupTask?.value
+        #expect(await f.service.appliedIDs == [["a"]])
+        #expect(model.selectedIDs == ["b"] && model.selectedStagedIDs == [old.id])
+        if scenario == "complete" {
+            let final = try #require(model.presentedStagedReview)
+            #expect(final.items == [receipt])
+            #expect(model.presentedCleanupReport == nil)
+            model.presentedStagedReview = nil
+            #expect(model.stagedItems.contains(receipt) && model.stagedItems.contains(old))
+            #expect(!model.deleteStagedPermanently(final))
+        } else {
+            #expect(model.presentedStagedReview == nil && model.presentedCleanupReport != nil)
+        }
+    }
+}

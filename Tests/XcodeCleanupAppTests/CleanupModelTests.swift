@@ -11,7 +11,7 @@ import Testing
 
 private enum FixtureError: Error { case expected }
 
-private actor FakeCleanup: CleanupOperations {
+actor FakeCleanup: CleanupOperations {
     let session: AuditSession
     var delayed = false
     var applyOutcome: ApplyOutcome?
@@ -20,10 +20,10 @@ private actor FakeCleanup: CleanupOperations {
     var continuation: CheckedContinuation<AuditSession, Error>?
     nonisolated let started: AsyncStream<Void>
     let events: AsyncStream<Void>.Continuation
-    init() throws {
+    init(auditData: Data? = nil) throws {
         let stream = AsyncStream<Void>.makeStream()
         started = stream.stream; events = stream.continuation
-        let payload = try JSONDecoder().decode(AuditPayload.self, from: Data(#"{"schema_version":2,"created_at":"fixture","host":"test","home":"/private/tmp/fixture","applications":"/Applications","candidate_bytes":4096,"actionable_bytes":4096,"bytes_by_risk":{},"candidates":[{"id":"fixture","category":"cache","label":"Fixture","path":"/private/tmp/nonexistent-mac-cleanup-fixture","bytes":4096,"risk":"regenerable","action":"trash-path","reason":"Fixture","evidence":[],"regeneration_cost":"Fixture","fingerprint":{"device":1,"inode":2,"uid":501,"modified_ns":3,"bytes":4096}}],"storage_measurements":[],"test_product_workspaces":[],"scan_issues":[]}"#.utf8))
+        let payload = try JSONDecoder().decode(AuditPayload.self, from: auditData ?? Data(#"{"schema_version":2,"created_at":"fixture","host":"test","home":"/private/tmp/fixture","applications":"/Applications","candidate_bytes":4096,"actionable_bytes":4096,"bytes_by_risk":{},"candidates":[{"id":"fixture","category":"cache","label":"Fixture","path":"/private/tmp/nonexistent-mac-cleanup-fixture","bytes":4096,"risk":"regenerable","action":"trash-path","reason":"Fixture","evidence":[],"regeneration_cost":"Fixture","fingerprint":{"device":1,"inode":2,"uid":501,"modified_ns":3,"bytes":4096}}],"storage_measurements":[],"test_product_workspaces":[],"scan_issues":[]}"#.utf8))
         let directory = URL(fileURLWithPath: "/private/tmp").appendingPathComponent("mac-cleanup-model-" + UUID().uuidString)
         session = AuditSession(payload: payload, directoryURL: directory, auditURL: directory.appendingPathComponent("audit.json"),
                                reportURL: directory.appendingPathComponent("report.md"), freeBytes: 100, totalBytes: 1000)

@@ -9,7 +9,7 @@ import SwiftUI
 import XcodeCleanupCore
 
 struct StagedItemsView: View {
-    @Bindable var model: CleanupModel
+    let model: CleanupModel
 
     private var groups: [StagedSession] {
         Dictionary(grouping: model.stagedItems) { item in
@@ -20,6 +20,8 @@ struct StagedItemsView: View {
     }
 
     var body: some View {
+        let selected = model.selectedStagedActionItems
+        let selectedSize = StorageFormat.bytes(StagedTrashReview(items: selected)?.bytes ?? 0)
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -34,16 +36,20 @@ struct StagedItemsView: View {
                 Text(AppStrings.trashAccounting).foregroundStyle(.secondary)
                 HStack {
                     Button(AppStrings.selectAll) { model.selectedStagedIDs = Set(model.stagedItems.map(\.id)) }
+                        .disabled(model.stagedItems.isEmpty || model.selectedStagedIDs.count == model.stagedItems.count)
                     Button(AppStrings.clearSelection) { model.selectedStagedIDs = [] }
                         .disabled(model.selectedStagedIDs.isEmpty)
                     Spacer()
-                    Text(AppStrings.reviewSummary(itemCount: model.selectedStagedItems.count,
-                        size: StorageFormat.bytes(model.selectedStagedItems.reduce(0) { $0 + $1.logicalBytes })))
+                    Text(AppStrings.StagedActions.summary(count: selected.count, size: selectedSize))
                         .font(.callout)
-                    Button(AppStrings.reviewStagedDeletion, action: model.presentStagedDeletion)
-                        .disabled(model.selectedStagedItems.isEmpty)
+                    Button(AppStrings.StagedActions.deletePermanently, role: .destructive) {
+                        model.presentStagedDeletion(for: selected)
+                    }
+                    .help(AppStrings.StagedActions.reviewHint)
+                    .accessibilityHint(AppStrings.StagedActions.reviewHint)
+                    .disabled(selected.isEmpty || !model.canOpenStagedActions)
                 }
-                .disabled(model.isWorking || model.isPresentingPrompt)
+                .disabled(!model.canOpenStagedActions)
             }
             .padding(20)
             Divider()
@@ -58,7 +64,9 @@ struct StagedItemsView: View {
                                 .font(.headline)
                                 .accessibilityAddTraits(.isHeader)
                             ForEach(group.items) { item in
-                                stagedRow(item)
+                                StagedItemRow(item: item, model: model,
+                                    targets: model.stagedActionItems(for: item, selectedItems: selected),
+                                    targetSize: model.selectedStagedIDs.contains(item.id) ? selectedSize : StorageFormat.bytes(item.logicalBytes))
                             }
                         }
                     }
@@ -75,35 +83,72 @@ struct StagedItemsView: View {
         }
     }
 
-    private func stagedRow(_ item: StagedTrashItem) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Toggle(AppStrings.selectStaged, isOn: Binding(
+}
+
+private struct StagedItemRow: View {
+    let item: StagedTrashItem
+    let model: CleanupModel
+    let targets: [StagedTrashItem]
+    let targetSize: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Toggle(isOn: Binding(
                 get: { model.selectedStagedIDs.contains(item.id) },
-                set: { if $0 { model.selectedStagedIDs.insert(item.id) } else { model.selectedStagedIDs.remove(item.id) } }
-            ))
-            .labelsHidden()
-            .accessibilityLabel(AppStrings.selectStagedLabel(item.label))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.label).font(.headline)
-                Text(item.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                if item.originalPath == nil {
-                    Text(AppStrings.restoreUnavailable).font(.caption).foregroundStyle(.secondary)
+                set: { checked in
+                    guard model.canOpenStagedActions else { return }
+                    if checked { model.selectedStagedIDs.insert(item.id) } else { model.selectedStagedIDs.remove(item.id) }
                 }
-            }
-            Spacer(minLength: 10)
-            VStack(alignment: .trailing, spacing: 8) {
-                Text(StorageFormat.bytes(item.logicalBytes)).font(.headline.monospacedDigit())
+            )) {
                 HStack {
-                    Button(AppStrings.revealInFinder) { model.reveal(item) }
-                    Button(AppStrings.restore) { model.presentRestore(item) }
-                        .disabled(item.originalPath == nil)
-                        .accessibilityLabel(AppStrings.restoreLabel(item.label))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.label).font(.headline)
+                        Text(item.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        if item.originalPath == nil {
+                            Text(AppStrings.restoreUnavailable).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 10)
+                    Text(StorageFormat.bytes(item.logicalBytes)).font(.headline.monospacedDigit())
                 }
+                .contentShape(Rectangle())
             }
+            .toggleStyle(.checkbox)
+            .accessibilityLabel(AppStrings.selectStagedLabel(item.label))
+
+            Menu {
+                actions
+            } label: {
+                Label(AppStrings.StagedActions.actions, systemImage: "ellipsis.circle")
+            }
+            .fixedSize()
+            .accessibilityLabel(AppStrings.StagedActions.menuLabel(for: item.label))
+            .accessibilityHint(scopeDescription)
         }
         .padding(14)
         .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
-        .disabled(model.isWorking || model.isPresentingPrompt)
+        .contextMenu { actions }
+        .disabled(!model.canOpenStagedActions)
+    }
+
+    private var scopeDescription: String {
+        AppStrings.StagedActions.menuScope(count: targets.count, size: targetSize)
+    }
+
+    @ViewBuilder private var actions: some View {
+        Text(scopeDescription)
+        Divider()
+        Button(AppStrings.StagedActions.reveal(count: targets.count)) { model.revealStagedItems(targets) }
+            .disabled(!model.canOpenStagedActions || targets.isEmpty)
+        Button(targets.count > 1 ? AppStrings.StagedActions.restoreOneAtATime : AppStrings.restore) {
+            if let target = model.restorableStagedItem(in: targets) { model.presentRestore(target) }
+        }
+        .disabled(!model.canOpenStagedActions || model.restorableStagedItem(in: targets) == nil)
+        Divider()
+        Button(AppStrings.StagedActions.deletion(count: targets.count), role: .destructive) {
+            model.presentStagedDeletion(for: targets)
+        }
+        .disabled(!model.canOpenStagedActions || targets.isEmpty)
     }
 }
 

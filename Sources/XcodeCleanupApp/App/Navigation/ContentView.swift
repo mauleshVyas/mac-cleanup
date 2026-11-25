@@ -43,6 +43,9 @@ struct ContentView: View {
                     }
                 }
                 .navigationTitle(model.destination.title)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if model.destination != .staged { CandidateSelectionBar(model: model) }
+                }
                 .toolbar { toolbar }
         }
         .frame(minWidth: 1_040, minHeight: 720)
@@ -116,15 +119,6 @@ struct ContentView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            if !model.selectedCandidates.isEmpty {
-                Button(action: model.presentSelectedReview) {
-                    Label(AppStrings.reviewCleanup, systemImage: "checklist")
-                }
-                .buttonStyle(.borderedProminent)
-                .help(AppStrings.reviewSelectionHelp(model.selectedCandidates.count))
-                .disabled(model.isWorking || !model.isDiscoveryCurrent)
-            }
-
             Button {
                 model.scan()
             } label: {

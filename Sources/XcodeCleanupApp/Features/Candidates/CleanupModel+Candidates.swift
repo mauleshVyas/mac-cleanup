@@ -7,6 +7,10 @@ import Foundation
 import XcodeCleanupCore
 
 extension CleanupModel {
+    var canReviewCandidateActions: Bool {
+        !isWorking && !isPresentingPrompt && isDiscoveryCurrent && stagedHistoryError == nil
+    }
+
     var candidates: [CleanupCandidate] {
         (auditSession?.payload.candidates ?? []).filter { !preferences.excludes(path: $0.path) }
     }

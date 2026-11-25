@@ -348,14 +348,35 @@ final class CleanupModel {
     }
 
     func presentSelectedReview() {
+        presentCandidateAction()
+    }
+
+    func presentCandidateAction(on row: CleanupCandidate? = nil, permanently: Bool = false) {
         guard !isWorking, !isPresentingPrompt, let auditSession else { return }
         if let stagedHistoryError { showProblem(stagedHistoryError); return }
         guard isDiscoveryCurrent else { showProblem(AppStrings.freshScanRequired); return }
-        presentedReview = CleanupReview(auditURL: auditSession.auditURL, candidates: selectedCandidates)
+        if let row {
+            guard row.isActionable, candidates.filter({ $0.id == row.id }) == [row] else { return }
+        }
+        if let row, !selectedIDs.contains(row.id) {
+            presentedReview = CleanupReview(auditURL: auditSession.auditURL, candidates: [row],
+                scope: .row, requestsPermanentReview: permanently)
+        } else {
+            let targets = selectedCandidates
+            guard Set(targets.map(\.id)) == selectedIDs else { return }
+            presentedReview = CleanupReview(auditURL: auditSession.auditURL, candidates: targets,
+                scope: .selection, requestsPermanentReview: permanently)
+        }
     }
 
     private func reviewCandidates(_ review: CleanupReview) -> [CleanupCandidate] {
-        review.isRecommendedOnly ? candidates.filter(\.isRecommended) : selectedCandidates
+        switch review.scope {
+        case .recommended: return candidates.filter(\.isRecommended)
+        case .selection:
+            let targets = selectedCandidates
+            return Set(targets.map(\.id)) == selectedIDs ? targets : []
+        case .row: return candidates.filter { $0.id == review.candidates.first?.id }
+        }
     }
 
     func isCurrent(_ review: CleanupReview) -> Bool {
@@ -385,11 +406,19 @@ final class CleanupModel {
                     allowIrreversibleSimulatorDeletion: allowIrreversible
                 )
                 stagedItems = StagedTrashStore.merging(stagedItems, with: outcome.stagedItems)
-                let warnings = [outcome.trackingWarning, outcome.stagedItems.isEmpty ? nil : saveStagedItems()].compactMap { $0 }
-                selectedIDs = []
+                var warnings = [outcome.trackingWarning, outcome.stagedItems.isEmpty ? nil : saveStagedItems()].compactMap { $0 }
+                selectedIDs.subtract(ids)
+                let next = review.permanentHandoff(outcome: outcome, warnings: warnings)
+                    .flatMap { $0.matches(currentItems: stagedItems) ? $0 : nil }
+                if review.requestsPermanentReview && next == nil { warnings.append(AppStrings.permanentHandoffStopped) }
                 let report = CleanupRunReport(result: outcome.result, approved: review.candidates, warnings: warnings)
                 lastCleanupReport = report
-                presentedCleanupReport = report
+                if let next {
+                    destination = .staged
+                    presentedStagedReview = next
+                } else {
+                    presentedCleanupReport = report
+                }
                 lastOutcomeMessage = report.summary
                 statusMessage = report.title
                 isWorking = false
@@ -406,8 +435,7 @@ final class CleanupModel {
     }
 
     func presentStagedDeletion() {
-        guard !isWorking, !isPresentingPrompt, stagedHistoryError == nil else { return }
-        presentedStagedReview = StagedTrashReview(items: selectedStagedItems)
+        presentStagedDeletion(for: selectedStagedActionItems)
     }
 
     func deleteStagedPermanently(_ review: StagedTrashReview) -> Bool {
@@ -517,7 +545,7 @@ final class CleanupModel {
         }
     }
 
-    private func showProblem(_ message: String) {
+    func showProblem(_ message: String) {
         errorMessage = message
         isShowingError = true
     }

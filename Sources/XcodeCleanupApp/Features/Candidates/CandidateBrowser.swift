@@ -11,6 +11,7 @@ struct CandidateBrowser: View {
 
     var body: some View {
         @Bindable var model = model
+        let selection = CandidateActionSummary(model.selectedCandidates)
 
         GeometryReader { geometry in
             VStack(spacing: 0) {
@@ -41,15 +42,7 @@ struct CandidateBrowser: View {
                                             .font(.subheadline.monospacedDigit().bold())
                                     }
                                     ForEach(group.items) { candidate in
-                                        CandidateRow(
-                                            candidate: candidate,
-                                            isSelected: model.selectedIDs.contains(candidate.id),
-                                            isWorking: model.isWorking || !model.isDiscoveryCurrent,
-                                            toggle: { model.toggleSelection(candidate) },
-                                            reveal: { model.reveal(candidate) },
-                                            exclude: { if let path = candidate.path { model.excludePath(path) } },
-                                            guidance: { model.destination = .guidance }
-                                        )
+                                        CandidateRow(candidate: candidate, model: model, selection: selection)
                                     }
                                 }
                             }
@@ -86,6 +79,9 @@ struct CandidateBrowser: View {
                 Text(headerMessage)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if !model.selectableFilteredIDs.isEmpty {
+                    Text(AppStrings.selectionTip).font(.callout).foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: 16)
             VStack(alignment: .trailing, spacing: 3) {
@@ -160,10 +156,6 @@ struct CandidateBrowser: View {
             .help(AppStrings.selectAllHelp)
             .disabled(!model.hasUnselectedFilteredCandidates || model.isWorking || !model.isDiscoveryCurrent)
 
-            Button(AppStrings.clearSelection) {
-                model.clearSelection()
-            }
-            .disabled(model.selectedIDs.isEmpty || model.isWorking)
         }
         .fixedSize(horizontal: true, vertical: false)
     }
