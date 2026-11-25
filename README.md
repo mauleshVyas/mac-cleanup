@@ -8,6 +8,20 @@ engine remains the foundation; version 2 expands it to the rest of the Mac.
 For contributors: [Architecture and code ownership](ARCHITECTURE.md) explains
 where a feature belongs, which layer can perform cleanup, and how to verify a change.
 
+### What changed in 2.6.0
+
+Click the disk icon in the menu bar for live capacity, the largest measured
+increase since the previous comparable scan, and a timestamped safe estimate.
+**Scan Now** only refreshes findings; **Review Safe Items…** opens the itemized
+review in the main window. New or unmeasured locations are not treated as growth.
+
+When a project crosses its configured test-bundle budget, click the notification
+or choose **Review Test Bundles…**. The app opens that exact provider/workspace,
+refreshing stale results if needed. Uncheck any eligible bundles you want to
+keep. **Keeping** lists bundles protected by age, retention, completion, exclusions,
+activity, or the budget itself. Review and Cancel never move files. Unrelated
+checked items do not enter a project review. No alerts are enabled by this update.
+
 ### What changed in 2.5.0
 
 Cleanup is available beside the items you’re working on. Click a checkbox or its
@@ -163,12 +177,13 @@ swift test
 
 While Mac Cleanup is running, the menu bar shows free disk space even when
 the main window is closed. It refreshes capacity about every 30 seconds
-without starting a scan. The menu also shows a safe-candidate estimate from
-the last completed scan and links to the main window and staged Trash items.
+without starting a scan. Opening the popover refreshes capacity only. Open
+**More** for Settings, staged Trash, scheduling controls or Quit.
 
-Choose **Quick Cleanup…** in the menu bar (or **⌘⇧K** in the app) to review
-rebuildable, fingerprinted items only. It uses a scan less than two minutes
-old or runs a new read-only scan. This review never includes manual
+Choose **Review Safe Items…** in the popover to review rebuildable,
+fingerprinted items only. When results are missing or two minutes old, the
+popover offers **Scan Now** instead. The **⌘⇧K** command in the app can scan
+and then open a review. Neither review includes unrelated manual
 selections, and nothing moves until you choose **Move Safe Items to Trash**.
 The moved files still occupy space until separately and permanently deleted.
 

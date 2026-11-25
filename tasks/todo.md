@@ -82,3 +82,17 @@
 - 83 core + 25 app Swift tests and 103 scanner tests passed. The universal
   2.5.0 (16) ZIP passed extraction and strict ad-hoc signature verification.
   Real files were not cleaned and the installed app was not changed.
+
+## Menu-bar popover and project-budget alert review — 2026-11-25
+
+- [x] Trace desktop scenes, notification delivery and the scanner's bundle evidence.
+- [x] Replace the status menu with a native popover showing capacity, comparable growth and a freshness-aware review action; retain existing commands.
+- [x] Route a budget alert to its exact workspace's test products, with eligible and kept items separated, without granting deletion authority.
+- [x] Exercise both flows with isolated fixtures, including accessibility, cancellation, stale data, and unrelated workspaces.
+- [x] Document the behavior, verified results and remaining platform limits.
+
+### Verification review
+
+- The 2.6.0 (17) build passed 119 Swift tests (83 core, 30 app Swift Testing, 6 popover XCTest) and 104 Python scanner tests. The universal ZIP was extracted, compared and strictly signature-checked; Intel execution and notarization were not tested.
+- On the running macOS fixture, a simulated cold-start notification opened the exact project. Checked items were native checkboxes; kept rows exposed names and reasons, not actions. Unchecked one item, verified the remaining path in the sheet, and cancelled without a mutation. The real status icon opened the panel; the safe review showed both fixture workspaces and could also be cancelled.
+- Notification Center registered the actionable category and presented the separate fixture identity's permission request. A real banner click still needs that user's authorization; the simulated response and rendered checklist were verified independently. No real storage was scanned, moved or deleted and the installed app was not replaced. No custom motion, sound or haptics; spoken VoiceOver was not tested.

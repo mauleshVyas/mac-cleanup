@@ -9,6 +9,7 @@ offline resource of Core, not a separately installed tool.
 | --- | --- |
 | Window lifecycle, scene wiring, navigation or dependency injection | `Sources/XcodeCleanupApp/App/` |
 | A specific interaction or screen | `Sources/XcodeCleanupApp/Features/`: Candidates, CleanupReview, Insights, MenuBar, Overview, Scan, Settings or Trash |
+| Menu-bar freshness / growth or an actionable project alert | `Features/MenuBar/` and `Features/Notifications/`; budget alert user info contains only an exact workspace ID |
 | How browsing scopes, filters, searches or sorts candidates | `Features/Candidates/CandidateQuery.swift` in the app target; the sidebar and browser use the same rules |
 | Reusable view components or UI copy | `Sources/XcodeCleanupApp/Shared/Components/` and `Shared/Strings/` |
 | Audit identities, approval snapshots or results | `Sources/XcodeCleanupCore/Audit/`, `Review/` and `Execution/` |
@@ -29,6 +30,22 @@ The coordinator passes reviewed IDs and the audit to `CleanupOperations`;
 existing fresh-review and identity checks. Scans, rechecks, sorting and reporting
 must never grant new cleanup authority. Staged Trash receipts are distinct from
 permanent deletion and from measurements of actual free space.
+
+Budget responses are navigation, not approval. The app delegate accepts the
+budget category's default click or review action and opens the single main
+window. The model defers navigation through other prompts and operations. A
+project checklist has its own selection and sends only exact, unique, currently
+recommended direct bundle children into the ordinary review. Named keeping
+reasons in the audit are diagnostics, not cleanup candidates.
+
+For a native rehearsal, launch a DEBUG app bundle named `Mac Cleanup Fixture.app`
+with the separate bundle ID `com.codex.mac-cleanup.budget-fixture` and the
+environment variable `MAC_CLEANUP_QA_RESULT=budget-alert`. This uses in-memory
+files and a simulated cold-start response. Run `swift scripts/verify-menu-and-budget.swift`
+to exercise the two reviews and cancellations via Accessibility. For an actual
+system banner, additionally set `MAC_CLEANUP_QA_BANNER=1`, allow notifications
+for the fixture, and click its budget alert first. Do not use the production app
+identity for this test.
 
 ## Adding a feature
 
