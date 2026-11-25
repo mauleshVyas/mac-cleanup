@@ -3,9 +3,9 @@ import SwiftUI
 import UserNotifications
 import XcodeCleanupCore
 
-private final class CleanupAppDelegate: NSObject, NSApplicationDelegate, ObservableObject, UNUserNotificationCenterDelegate {
-    struct OpenRequest: Equatable { let id = UUID(); let route: BudgetAlertRoute }
-    @Published var openRequest: OpenRequest?
+@MainActor
+private final class CleanupAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    let budgetAlerts = BudgetAlertHandoff()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         guard Bundle.main.bundleURL.pathExtension == "app" else { return }
@@ -24,7 +24,7 @@ private final class CleanupAppDelegate: NSObject, NSApplicationDelegate, Observa
                                             didReceive response: UNNotificationResponse) async {
         guard let route = BudgetAlertRoute(content: response.notification.request.content,
                                          action: response.actionIdentifier) else { return }
-        await MainActor.run { openRequest = OpenRequest(route: route) }
+        await budgetAlerts.receive(route)
     }
 
     #if DEBUG
@@ -43,7 +43,7 @@ private final class CleanupAppDelegate: NSObject, NSApplicationDelegate, Observa
         let content = UNMutableNotificationContent()
         BudgetAlertRoute(BudgetReviewFixture.id)?.attach(to: content)
         if let route = BudgetAlertRoute(content: content, action: BudgetAlertRoute.reviewAction) {
-            openRequest = OpenRequest(route: route)
+            budgetAlerts.receive(route)
         }
     }
     #endif
@@ -86,18 +86,20 @@ struct XcodeCleanupApp: App {
     }()
     private let windowID = "mac-cleanup"
 
-    var body: some Scene {
-        Window(AppStrings.appName, id: windowID) {
-            ContentView(model: model)
-        }
-        .defaultSize(width: 1_240, height: 820)
-        .onChange(of: appDelegate.openRequest, initial: true) {
-            guard let request = appDelegate.openRequest else { return }
-            appDelegate.openRequest = nil
-            model.openBudgetAlert(request.route)
+    private func connectBudgetAlerts() {
+        appDelegate.budgetAlerts.connect { [model, openWindow, windowID] route in
+            model.openBudgetAlert(route)
             openWindow(id: windowID)
             NSApp.activate()
         }
+    }
+
+    var body: some Scene {
+        Window(AppStrings.appName, id: windowID) {
+            ContentView(model: model)
+                .onAppear(perform: connectBudgetAlerts)
+        }
+        .defaultSize(width: 1_240, height: 820)
         .commands {
             CommandGroup(after: .appInfo) {
                 #if DEBUG
@@ -140,6 +142,7 @@ struct XcodeCleanupApp: App {
             .accessibilityLabel(AppStrings.menuDiskAccessibility(
                 model.storage.freeSpaceText ?? AppStrings.menuStorageUnavailable
             ))
+            .onAppear(perform: connectBudgetAlerts)
         }
         .menuBarExtraStyle(.window)
 

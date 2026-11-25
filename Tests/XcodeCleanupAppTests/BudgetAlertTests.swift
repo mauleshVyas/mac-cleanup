@@ -19,6 +19,22 @@ private actor CaptureAlerts: StorageNotificationDelivery {
 
 @MainActor
 struct BudgetAlertTests {
+    @Test func windowConnectConsumesPendingOnceAndReceivesRepeatedLiveClicks() throws {
+        let inbox = BudgetAlertHandoff()
+        let first = try #require(BudgetAlertRoute("mobilebuildmcp:first"))
+        let second = try #require(BudgetAlertRoute("mobilebuildmcp:second"))
+        var received: [BudgetAlertRoute] = []
+        inbox.receive(first)
+        inbox.receive(second)
+        inbox.connect { received.append($0) }
+        #expect(received == [second])
+        inbox.connect { received.append($0) }
+        #expect(received == [second])
+        inbox.receive(first)
+        inbox.receive(first)
+        #expect(received == [second, first, first])
+    }
+
     @Test func onlyExplicitBudgetResponsesCanNavigate() throws {
         let route = try #require(BudgetAlertRoute("mobilebuildmcp:project:branch"))
         let content = UNMutableNotificationContent()

@@ -96,3 +96,16 @@
 - The 2.6.0 (17) build passed 119 Swift tests (83 core, 30 app Swift Testing, 6 popover XCTest) and 104 Python scanner tests. The universal ZIP was extracted, compared and strictly signature-checked; Intel execution and notarization were not tested.
 - On the running macOS fixture, a simulated cold-start notification opened the exact project. Checked items were native checkboxes; kept rows exposed names and reasons, not actions. Unchecked one item, verified the remaining path in the sheet, and cancelled without a mutation. The real status icon opened the panel; the safe review showed both fixture workspaces and could also be cancelled.
 - Notification Center registered the actionable category and presented the separate fixture identity's permission request. A real banner click still needs that user's authorization; the simulated response and rendered checklist were verified independently. No real storage was scanned, moved or deleted and the installed app was not replaced. No custom motion, sound or haptics; spoken VoiceOver was not tested.
+
+## Real Notification Center response — 2026-11-25
+
+- [x] Verify permission and reproduce the real banner click against the packaged, isolated fixture.
+- [x] Identify and repair the response handoff without changing the cleanup rules.
+- [x] Verify native default and named actions, accessibility, scoped selection and cancellation; run regressions.
+- [x] Document the result and any remaining limits.
+
+### Verification review
+
+- On 2.6.0, Notification Center delivered the default click to the authorized fixture, but it remained on Overview. A later in-app rehearsal also failed: changing the delegate's published request did not reliably invoke the scene observer. The OS response now routes directly once the window opener is attached; early responses are buffered.
+- On the patched fixture, the default banner click opened Demo:QA. A second real banner's named action reopened the deliberately closed main window. In both runs a kept bundle was not selectable, narrowing the review yielded the exact MobileBuildMCP path, and cancelling performed no cleanup. The separate menu-bar review and its cancellation also passed both times.
+- 120 Swift tests passed (83 core, 31 app Swift Testing, 6 app XCTest) and all 104 scanner tests passed. The universal 2.6.1 (18) ZIP passed extraction, byte comparison, and strict ad-hoc signature verification. The real click was verified on this Mac using a separate fixture identity and synthetic files; a real notification launching a fully terminated app and spoken VoiceOver were not exercised.

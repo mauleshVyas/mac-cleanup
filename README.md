@@ -8,6 +8,13 @@ engine remains the foundation; version 2 expands it to the rest of the Mac.
 For contributors: [Architecture and code ownership](ARCHITECTURE.md) explains
 where a feature belongs, which layer can perform cleanup, and how to verify a change.
 
+### What changed in 2.6.1
+
+Clicking a project-budget notification now opens that project's test bundles
+even after the app is already running or its main window has been closed.
+Both the banner itself and **Review Test Bundles…** open the checklist; neither
+approves a cleanup.
+
 ### What changed in 2.6.0
 
 Click the disk icon in the menu bar for live capacity, the largest measured

@@ -32,8 +32,10 @@ must never grant new cleanup authority. Staged Trash receipts are distinct from
 permanent deletion and from measurements of actual free space.
 
 Budget responses are navigation, not approval. The app delegate accepts the
-budget category's default click or review action and opens the single main
-window. The model defers navigation through other prompts and operations. A
+budget category's default click or review action. A main-actor handoff keeps
+the last launch-time request until a window opener is available, then delivers
+live clicks directly without waiting for a SwiftUI scene to update. The app
+reopens the single main window. The model defers navigation through other prompts and operations. A
 project checklist has its own selection and sends only exact, unique, currently
 recommended direct bundle children into the ordinary review. Named keeping
 reasons in the audit are diagnostics, not cleanup candidates.
@@ -43,9 +45,12 @@ with the separate bundle ID `com.codex.mac-cleanup.budget-fixture` and the
 environment variable `MAC_CLEANUP_QA_RESULT=budget-alert`. This uses in-memory
 files and a simulated cold-start response. Run `swift scripts/verify-menu-and-budget.swift`
 to exercise the two reviews and cancellations via Accessibility. For an actual
-system banner, additionally set `MAC_CLEANUP_QA_BANNER=1`, allow notifications
-for the fixture, and click its budget alert first. Do not use the production app
-identity for this test.
+system banner, additionally set `MAC_CLEANUP_QA_BANNER=1` and allow notifications
+for the fixture. Start the same script with `--banner` immediately before
+launching that fixture. In a second run use `--banner-action --closed-window`
+to verify the named action reopens the main window. The script only acts on
+the exact test notification and cancels before any mutation. Do not use the
+production app identity for this test.
 
 ## Adding a feature
 

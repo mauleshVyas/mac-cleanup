@@ -38,3 +38,23 @@ struct BudgetAlertRoute: Equatable, Sendable {
         return UNNotificationCategory(identifier: category, actions: [action], intentIdentifiers: [], options: [])
     }
 }
+
+/// OS callbacks are events, not scene state. Keep the latest cold-launch intent
+/// until the app can open its window, then deliver subsequent clicks directly.
+@MainActor
+final class BudgetAlertHandoff {
+    private var pending: BudgetAlertRoute?
+    private var open: ((BudgetAlertRoute) -> Void)?
+
+    func receive(_ route: BudgetAlertRoute) {
+        if let open { open(route) } else { pending = route }
+    }
+
+    func connect(_ handler: @escaping (BudgetAlertRoute) -> Void) {
+        open = handler
+        if let route = pending {
+            pending = nil
+            handler(route)
+        }
+    }
+}

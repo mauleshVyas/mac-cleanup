@@ -29,12 +29,57 @@ func until(_ test: () -> AXUIElement?, _ message: String) throws -> AXUIElement 
 func press(_ e: AXUIElement) throws {
     try expect(AXUIElementPerformAction(e, kAXPressAction as CFString) == .success, "Cannot press " + label(e))
 }
-func run() throws {
+
+func fixtureRoot() throws -> AXUIElement {
     let apps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.codex.mac-cleanup.budget-fixture")
     guard apps.count == 1, let app = apps.first,
           app.bundleURL?.lastPathComponent == "Mac Cleanup Fixture.app" else { throw CheckFailure("Isolated fixture required") }
+    return AXUIElementCreateApplication(app.processIdentifier)
+}
+
+/// Real delivery smoke test. Start this before launching the authorized banner fixture.
+/// Never act on another app's notification, a permission prompt, or a generic button.
+func openBudgetBanner(namedAction: Bool) throws {
+    guard let center = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first
+    else { throw CheckFailure("Notification Center is unavailable") }
+    let ax = AXUIElementCreateApplication(center.processIdentifier)
+    let deadline = Date().addingTimeInterval(30)
+    repeat {
+        let windows = attr(ax, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        for e in flatten(windows) where string(e, kAXRoleAttribute) == "AXGroup"
+            && label(e).contains("Demo:QA exceeded its test budget. Open to review the fixture bundles. No real files are used.") {
+            var raw: CFArray?
+            AXUIElementCopyActionNames(e, &raw)
+            let names = raw as? [String] ?? []
+            guard let review = names.first(where: { $0 == "Review Test Bundles…" || $0.hasPrefix("Name:Review Test Bundles…\n") }),
+                  names.contains(kAXPressAction) else { continue }
+            if CommandLine.arguments.contains("--closed-window") {
+                let app = try fixtureRoot()
+                func mainWindow() -> AXUIElement? {
+                    (attr(app, kAXWindowsAttribute) as? [AXUIElement])?.first { string($0, kAXSubroleAttribute) == kAXStandardWindowSubrole }
+                }
+                guard let window = mainWindow(), let close = attr(window, kAXCloseButtonAttribute),
+                      CFGetTypeID(close) == AXUIElementGetTypeID() else { throw CheckFailure("Fixture window not available to close") }
+                try press(close as! AXUIElement)
+                _ = try until({ mainWindow() == nil ? app : nil }, "Fixture main window did not close")
+                print("Verified fixture main window closed before action")
+            }
+            let action = namedAction ? review : kAXPressAction
+            try expect(AXUIElementPerformAction(e, action as CFString) == .success, "System did not accept the fixture action")
+            print(namedAction ? "Opened named Review Test Bundles action" : "Opened default budget banner action")
+            return
+        }
+        Thread.sleep(forTimeInterval: 0.15)
+    } while Date() < deadline
+    throw CheckFailure("Exact actionable fixture banner not found")
+}
+
+func run() throws {
     try expect(AXIsProcessTrusted(), "Accessibility access is unavailable")
-    let root = AXUIElementCreateApplication(app.processIdentifier)
+    if CommandLine.arguments.contains("--banner") || CommandLine.arguments.contains("--banner-action") {
+        try openBudgetBanner(namedAction: CommandLine.arguments.contains("--banner-action"))
+    }
+    let root = try fixtureRoot()
     func windows() -> [AXUIElement] { flatten(attr(root, kAXWindowsAttribute) as? [AXUIElement] ?? []) }
     func find(_ role: String, _ name: String) -> AXUIElement? {
         windows().first { string($0, kAXRoleAttribute) == role && (name.isEmpty || label($0).localizedCaseInsensitiveContains(name)) }
