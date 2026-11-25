@@ -1,0 +1,89 @@
+#!/bin/zsh
+set -euo pipefail
+export LC_ALL=C
+umask 077
+script_name=${0:t}
+
+usage() {
+    print -u2 "Usage: $script_name DEVELOPER_ID_SHA1 NOTARY_KEYCHAIN_PROFILE"
+    print -u2 "Builds and submits Mac Cleanup to Apple. Use --help for the release runbook."
+}
+fail() { print -ru2 -- "Release stopped: $*"; exit 1; }
+if (( $# == 1 )) && [[ $1 == --help ]]; then
+    usage
+    print -u2 'See Support/Developer-ID-Release.md. Do not pass passwords or private keys.'
+    exit 0
+fi
+if (( $# != 2 )); then usage; exit 2; fi
+identity=${(U)1}
+profile=$2
+[[ $identity =~ '^[0-9A-F]{40}$' ]] || fail 'Supply the 40-character certificate SHA-1, not a name or ad-hoc identity.'
+[[ -n $profile && $profile != -* && $profile != *[[:cntrl:]]* ]] || fail 'Supply a notarytool Keychain profile name.'
+project=${0:A:h:h}
+dist="$project/dist"
+
+# Neither low disk space nor unavailable signing tools should trigger a build.
+for volume in "$project" "${TMPDIR:-/private/tmp}"; do
+    available=$(/bin/df -Pk "$volume" | /usr/bin/awk 'NR == 2 {print $4}')
+    [[ $available == <-> ]] && (( available >= 2 * 1024 * 1024 )) ||
+        fail 'At least 2 GiB free is required on both the project and temporary volumes.'
+done
+for tool in notarytool stapler; do
+    /usr/bin/xcrun --find "$tool" >/dev/null || fail "Selected Xcode lacks $tool."
+done
+[[ -x /usr/bin/syspolicy_check ]] || fail 'Use a macOS 14+ release Mac with syspolicy_check.'
+[[ $(/usr/sbin/spctl --status) == 'assessments enabled' ]] || fail 'Gatekeeper assessment must be enabled.'
+/usr/bin/security find-identity -v -p codesigning |
+    /usr/bin/awk -v wanted="$identity" '$2 == wanted && /"Developer ID Application: / {found=1} END {exit !found}' ||
+    fail 'No valid Developer ID Application identity with that fingerprint was found.'
+
+# Build locally rather than signing an arbitrary archive supplied by a caller.
+share=$("$project/scripts/build-app.sh" --share | /usr/bin/tee /dev/stderr | /usr/bin/tail -n 1)
+[[ -f $share && ${share:A:h:h} == "$dist" && ${share:h:t} == share.* && ${share:t} == Mac-Cleanup-*-universal.zip ]] ||
+    fail 'The share builder did not return its expected ZIP.'
+work=$(/usr/bin/mktemp -d "$dist/.notarize.XXXXXXXX")
+trap '/bin/rm -rf -- "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+app="$work/input/Mac Cleanup.app"
+/usr/bin/ditto -x -k "$share" "$work/input"
+/usr/bin/codesign --verify --deep --strict "$app"
+/usr/bin/lipo "$app/Contents/MacOS/XcodeCleanupApp" -verify_arch arm64 x86_64
+
+# Today's SwiftPM bundle contains only resource files. New nested code needs an
+# explicit inside-out signing plan, not blanket recursive signing.
+for item in "$app"/**/*(.DN); do
+    [[ $item == "$app/Contents/MacOS/XcodeCleanupApp" ]] && continue
+    kind=$(/usr/bin/file -b "$item")
+    [[ $kind != *Mach-O* ]] || fail "Unexpected nested native code: ${item#"$app/"}"
+done
+requirement="=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf = H\"$identity\" and identifier \"com.codex.xcode-cleanup\""
+/usr/bin/codesign --force --options runtime --timestamp --sign "$identity" "$app"
+/usr/bin/codesign --verify --strict --all-architectures -R "$requirement" "$app"
+/usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" "$work/submission.zip"
+
+result="$work/submission.json"
+submit_rc=0
+/usr/bin/xcrun notarytool submit "$work/submission.zip" --keychain-profile "$profile" \
+    --wait --no-progress --output-format json >"$result" || submit_rc=$?
+notary_status=$(/usr/bin/plutil -extract status raw -o - "$result" 2>/dev/null) || notary_status=unknown
+submission_id=$(/usr/bin/plutil -extract id raw -o - "$result" 2>/dev/null) || submission_id=unknown
+print -ru2 -- "Apple notary submission: $submission_id ($notary_status)"
+(( submit_rc == 0 )) && [[ $notary_status == Accepted && $submission_id != unknown && -n $submission_id ]] ||
+    fail 'Apple did not confirm acceptance. No release ZIP was published.'
+
+/usr/bin/xcrun stapler staple "$app"
+archive="${share:t:r}-notarized.zip"
+/usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" "$work/$archive"
+/usr/bin/ditto -x -k "$work/$archive" "$work/verification"
+delivered="$work/verification/Mac Cleanup.app"
+/usr/bin/lipo "$delivered/Contents/MacOS/XcodeCleanupApp" -verify_arch arm64 x86_64
+/usr/bin/codesign --verify --deep --strict --all-architectures "$delivered"
+/usr/bin/codesign --verify --strict --all-architectures -R "$requirement" "$delivered"
+/usr/bin/xcrun stapler validate "$delivered"
+/usr/bin/syspolicy_check distribution "$delivered"
+/usr/sbin/spctl --assess --type execute --verbose=2 "$delivered"
+
+# Publish only the archive that was just checked; never repack it afterward.
+release_dir=$(/usr/bin/mktemp -d "$dist/notarized.XXXXXXXX")
+/bin/mv "$work/$archive" "$release_dir/$archive"
+print -r -- "$release_dir/$archive"
