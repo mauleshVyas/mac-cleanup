@@ -8,6 +8,21 @@ engine remains the foundation; version 2 expands it to the rest of the Mac.
 For contributors: [Architecture and code ownership](ARCHITECTURE.md) explains
 where a feature belongs, which layer can perform cleanup, and how to verify a change.
 
+### What changed in 2.5.0
+
+Cleanup is available beside the items you’re working on. Click a checkbox or its
+label, use the **Actions** menu, or right-click a row. Checked items have a fixed
+action bar showing the count and estimated size, including selections in other
+categories. A menu on a checked row acts on the checked group; on an unchecked
+row it acts only on that item. Opening or canceling a review changes no files.
+
+For files, **Move to Trash…** leaves them recoverable. **Delete Permanently…**
+first asks you to move them to Trash, then asks separately before deleting the
+exact verified receipts. Cancel the second step to keep them in Trash. Skipped
+items, partial moves or tracking failures stop the handoff. Protected findings
+never offer deletion. Simulator-only or mixed selections retain their separate
+irreversible-action warnings.
+
 ### What changed in 2.4.3
 
 - If Trash history cannot be read, the app pauses cleanup instead of replacing
@@ -160,15 +175,12 @@ The moved files still occupy space until separately and permanently deleted.
 1. Open Mac Cleanup and let the read-only scan finish.
 2. Start with **Smart Cleanup**, or inspect a category and expand any row for
    exact safety evidence.
-3. Use **Select Safe**, filtered **Select All**, or choose exact rows.
-4. Choose **Review Cleanup** to inspect the exact selection. Nothing moves or
-   gets deleted when you open the review; **Back to Selection** lets you edit it.
-5. Choose **Move Selected to Trash** only after reviewing the files. If the
-   selection includes simulators, they are listed separately and require an
-   additional permanent-deletion confirmation.
-6. Verify the app and Mac still behave as expected while items remain in Trash.
-   In **Staged in Trash**, select exact items and choose **Review Selected
-   Deletion…**. Only the items shown in that review can be permanently deleted.
+3. Check one or more items, or use **Select Safe** or filtered **Select All**.
+4. Choose an action in the bottom bar, or right-click a row. Review the names,
+   paths and sizes before confirming. A mixed selection lists simulator items
+   separately and requires additional confirmation.
+5. To keep files recoverable, stop after moving to Trash. To restore or
+   permanently delete later, use a row’s **Actions** menu in **Staged in Trash**.
 
 ## Convenience and retention (2.2)
 

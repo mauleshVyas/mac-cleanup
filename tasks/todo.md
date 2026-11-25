@@ -56,3 +56,29 @@
   replacement of the installed app. Recovery UI uses native labeled buttons,
   explicit textual warnings and a cancelable destructive confirmation; spoken
   VoiceOver, pointer/keyboard walkthrough and Intel execution were not verified.
+
+## Selection and contextual cleanup — 2026-11-25
+
+- [x] Trace click, secondary click, keyboard and selection scope in the main window and Staged in Trash.
+- [x] Give candidate rows discoverable selection and contextual actions; keep a labeled selection action visible.
+- [x] Offer recoverable vs. permanent choices with exact targets, protected-state guards and separate irreversible confirmation.
+- [x] Verify interactions and cancellation with fixtures, run both suites and package the release.
+- [x] Document the interaction model, accessibility checks and verification limits.
+
+### Interaction review
+
+- Native macOS SwiftUI main window, macOS 14 minimum. Native checkboxes,
+  labeled menus and a persistent selection bar provide alternatives to an
+  icon-only toolbar or precision secondary click. No extra animation or haptics.
+- In the isolated DEBUG selection fixture, checked one row and right-clicked
+  another; both reviews named only the clicked file. Escape at the final
+  permanent confirmation left its receipt in Trash. Verified that the receipt’s
+  context menu offered Restore, Reveal and Delete. With two candidates checked,
+  Actions showed the group count, the Trash review listed both, and Escape
+  preserved selection. Protected row Actions had no delete command.
+- Visual/AX scope: verified native control roles, selected values, menu labels,
+  review contents and keyboard cancellation. This was not a spoken VoiceOver
+  session, exhaustive keyboard traversal or an Intel runtime test.
+- 83 core + 25 app Swift tests and 103 scanner tests passed. The universal
+  2.5.0 (16) ZIP passed extraction and strict ad-hoc signature verification.
+  Real files were not cleaned and the installed app was not changed.
