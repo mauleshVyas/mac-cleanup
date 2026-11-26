@@ -77,7 +77,10 @@ struct ContentView: View {
             model.searchText = ""
             model.filter = .all
         }
-        .onChange(of: model.isWorking || model.isPresentingPrompt, initial: true) { model.resumeBudgetAlert() }
+        .onChange(of: model.isWorking || model.isPresentingPrompt, initial: true) {
+            model.resumeReadyReview()
+            model.resumeBudgetAlert()
+        }
     }
 
     @ViewBuilder

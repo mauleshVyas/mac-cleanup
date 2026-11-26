@@ -13,6 +13,8 @@ final class CleanupModel {
     var destination: CleanupDestination = .overview
     var budgetWorkspaceID: String?
     var pendingBudgetRoute: BudgetAlertRoute?
+    var pendingReadyRoute: ReadyReviewRoute?
+    let readyWatches: ReadyReviewWatches
     var filter: CleanupFilter = .all
     var sort: CandidateSort = .size
     var searchText = ""
@@ -78,7 +80,7 @@ final class CleanupModel {
     private(set) var savedPreferencesUnreadable = false
 
     private let service: any CleanupOperations
-    private let notificationDelivery: any StorageNotificationDelivery
+    let notificationDelivery: any StorageNotificationDelivery
     private let defaults: UserDefaults
     private var lastScanCompletedAt: ContinuousClock.Instant?
     private var scannedPreferences: CleanupPreferences?
@@ -98,6 +100,7 @@ final class CleanupModel {
         stagedInventory = StagedPresenceInventory(inspect: inspectStaged)
         self.plannerVolumeDevice = plannerVolumeDevice
         self.defaults = defaults
+        readyWatches = ReadyReviewWatches(defaults: defaults)
         self.stagedStoreURL = stagedStoreURL ?? (loadPersistedData ? StagedTrashStore.storeURL : nil)
         self.service = service
         self.notificationDelivery = notificationDelivery
@@ -194,8 +197,8 @@ final class CleanupModel {
         runScan(forQuickCleanup: false, preserveSelection: true)
     }
 
-    private func runScan(forQuickCleanup: Bool, scheduled: Bool = false, preserveSelection: Bool = false,
-                         recovering: RetryReviewContext? = nil) {
+    func runScan(forQuickCleanup: Bool, scheduled: Bool = false, preserveSelection: Bool = false,
+                 recovering: RetryReviewContext? = nil, readyID: UUID? = nil) {
         guard !isWorking, !isPresentingPrompt else { return }
         guard !savedPreferencesUnreadable else { statusMessage = AppStrings.preferencesPaused; return }
         guard preferences.invalidProjectPolicyIDs.isEmpty else {
@@ -255,8 +258,10 @@ final class CleanupModel {
                 statusMessage = AppStrings.scanComplete(candidates.count)
                 if forQuickCleanup { presentQuickReview() }
                 if let recovering { finishRecovery(recovering, session: session) }
+                if let readyID { finishReadyReview(readyID, session: session) }
                 if scheduled {
                     backgroundCheckMessage = AppStrings.backgroundCheckComplete(scanTimestampText)
+                    await checkReadyWatches(in: session)
                 }
                 await sendStorageNotifications()
             } catch is CancellationError {
@@ -462,6 +467,8 @@ final class CleanupModel {
                 let report = CleanupRunReport(result: outcome.result, approved: review.candidates, warnings: warnings)
                 lastCleanupReport = report
                 if warnings.isEmpty {
+                    readyWatches.prepare(report: report, approved: review.candidates, result: outcome.result,
+                                         payload: auditSession.payload, policy: reviewedPolicy)
                     rememberUnfinished(report: report, review: review, result: outcome.result, payload: auditSession.payload,
                                        policy: reviewedPolicy, project: priorProject)
                 }

@@ -26,7 +26,7 @@ public struct FreeSpacePlan: Sendable {
         let idCounts = Dictionary(candidates.map { ($0.id, 1) }, uniquingKeysWith: +)
         let inodeCounts = Dictionary(candidates.compactMap(\.fingerprint).map { (FileKey($0), 1) }, uniquingKeysWith: +)
         let paths = candidates.compactMap { candidate in
-            candidate.path.flatMap(PathClaim.init).map { (candidate, $0) }
+            candidate.path.flatMap(AuditPathClaim.init).map { (candidate, $0) }
         }
         let pathCounts = Dictionary(paths.map { ($0.1.key, 1) }, uniquingKeysWith: +)
         let ancestors = Set(paths.flatMap { $0.1.parents })
@@ -81,31 +81,4 @@ public struct FreeSpacePlan: Sendable {
         }
     }
 
-    private struct PathClaim {
-        let key: String
-        let parents: [String]
-        let isCanonical: Bool
-
-        init?(_ path: String) {
-            guard path.utf8.first == 0x2f, !path.utf8.contains(0) else { return nil }
-            var parts: [String] = []
-            for bytes in path.utf8.split(separator: 0x2f) {
-                let part = String(decoding: bytes, as: UTF8.self)
-                if part == "." { continue }
-                if part == ".." { if !parts.isEmpty { parts.removeLast() }; continue }
-                parts.append(part)
-            }
-            let canonical = "/" + parts.joined(separator: "/")
-            isCanonical = !parts.isEmpty && canonical.utf8.elementsEqual(path.utf8)
-            // Without filesystem access, err on the side of a collision on case-sensitive volumes.
-            key = canonical.lowercased()
-            var ancestors: [String] = []
-            var parent = "/"
-            for part in parts {
-                ancestors.append(parent)
-                parent = (parent == "/" ? parent : parent + "/") + part.lowercased()
-            }
-            parents = ancestors
-        }
-    }
 }

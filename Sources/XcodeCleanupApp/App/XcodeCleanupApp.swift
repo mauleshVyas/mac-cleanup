@@ -6,22 +6,27 @@ import XcodeCleanupCore
 @MainActor
 private final class CleanupAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     let budgetAlerts = BudgetAlertHandoff()
+    let readyAlerts = AlertHandoff<ReadyReviewRoute>()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        center.setNotificationCategories([BudgetAlertRoute.notificationCategory])
+        center.setNotificationCategories([BudgetAlertRoute.notificationCategory, ReadyReviewRoute.notificationCategory])
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         // A budget crossing may be reported by a manual scan while the app is frontmost.
-        notification.request.content.categoryIdentifier == BudgetAlertRoute.category ? [.banner, .list] : []
+        [BudgetAlertRoute.category, ReadyReviewRoute.category].contains(notification.request.content.categoryIdentifier) ? [.banner, .list] : []
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse) async {
+        if let route = ReadyReviewRoute(content: response.notification.request.content, action: response.actionIdentifier) {
+            await readyAlerts.receive(route)
+            return
+        }
         guard let route = BudgetAlertRoute(content: response.notification.request.content,
                                          action: response.actionIdentifier) else { return }
         await budgetAlerts.receive(route)
@@ -87,6 +92,11 @@ struct XcodeCleanupApp: App {
     private let windowID = "mac-cleanup"
 
     private func connectBudgetAlerts() {
+        appDelegate.readyAlerts.connect { [model, openWindow, windowID] route in
+            model.openReadyReview(route)
+            openWindow(id: windowID)
+            NSApp.activate()
+        }
         appDelegate.budgetAlerts.connect { [model, openWindow, windowID] route in
             model.openBudgetAlert(route)
             openWindow(id: windowID)

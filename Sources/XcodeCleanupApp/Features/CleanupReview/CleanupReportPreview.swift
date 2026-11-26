@@ -6,6 +6,7 @@
 //
 #if DEBUG
 import Foundation
+import UserNotifications
 @testable import XcodeCleanupCore
 
 /// Developer-only UI rehearsal. No production preferences, files, notifications,
@@ -17,8 +18,9 @@ enum CleanupReportPreview {
         guard let defaults = UserDefaults(suiteName: suite) else { throw PreviewError.disabled }
         defaults.removePersistentDomain(forName: suite)
         let budget = mode == "budget-alert" || mode == "workspace-growth"
-        let service = try PreviewOperations(selection: ["selection", "retry-review", "planner"].contains(mode), budget: budget)
-        let model = CleanupModel(defaults: defaults, service: service, notificationDelivery: PreviewNotifications(),
+        let watchBanner = mode == "ready-watch-banner" && Bundle.main.bundleIdentifier == "com.codex.mac-cleanup.budget-fixture"
+        let service = try PreviewOperations(selection: ["selection", "retry-review", "ready-watch", "planner"].contains(mode) || watchBanner, budget: budget)
+        let model = CleanupModel(defaults: defaults, service: service, notificationDelivery: PreviewNotifications(watchBanner: watchBanner),
                                  loadPersistedData: false, startMonitoring: false,
                                  storage: MenuBarStorage(capacityReader: {
                                      mode == "growth" ? (nil, nil) : (UInt64(mode == "planner" ? 14 : 20) * 1_073_741_824, 100 * 1_073_741_824)
@@ -29,19 +31,31 @@ enum CleanupReportPreview {
         if mode == "planner" {
             model.scan()
             return model
-        } else if mode == "retry-review" {
+        } else if mode == "retry-review" || mode == "ready-watch" || watchBanner {
             let original = service.session.payload.candidates.filter(\.isRecommended)
             guard let review = CleanupReview(auditURL: URL(fileURLWithPath: "/fixture/previous-audit.json"), candidates: original),
                   let first = original.first, let last = original.last, first.id != last.id else { throw PreviewError.disabled }
             let value: [String: Any] = ["applied_at": "fixture", "results": [],
-                "skipped": [["id": last.id, "path": last.path ?? "", "label": last.label, "reason": AppStrings.cleanupPreviewBusy]],
+                "skipped": [["id": last.id, "path": last.path ?? "", "label": last.label, "kind": "busy", "reason": AppStrings.cleanupPreviewBusy]],
                 "failure": AppStrings.cleanupPreviewFailure, "not_attempted_ids": [first.id], "note": AppStrings.cleanupPreviewLabel]
             let result = try JSONDecoder().decode(ApplyResult.self, from: JSONSerialization.data(withJSONObject: value))
             let report = CleanupRunReport(result: result, approved: original, warnings: [])
             model.lastCleanupReport = report
             model.presentedCleanupReport = report
+            if mode == "ready-watch" || watchBanner {
+                model.readyWatches.prepare(report: report, approved: original, result: result,
+                                           payload: service.session.payload, policy: model.preferences)
+            }
             model.rememberUnfinished(report: report, review: review, result: result, payload: service.session.payload,
                                      policy: model.preferences, project: nil)
+            if watchBanner {
+                model.readyWatches.add(last.id, report: report.id)
+                model.presentedCleanupReport = nil
+                model.preferences.notificationsEnabled = true
+                model.preferences.scheduledChecksEnabled = true
+                model.preferences.quietHoursEnabled = false
+                model.runScan(forQuickCleanup: false, scheduled: true)
+            }
             return model
         } else if mode == "staged-presence" {
             model.stagedItems = [
@@ -198,7 +212,19 @@ private struct PreviewOperations: CleanupOperations {
     func permanentlyDelete(_ items: [StagedTrashItem]) async throws -> PermanentDeleteResult { throw PreviewError.disabled }
 }
 private struct PreviewNotifications: StorageNotificationDelivery {
-    func isAuthorized() async -> Bool { false }
+    var watchBanner = false
+    func isAuthorized() async -> Bool {
+        guard watchBanner else { return false }
+        return await SystemStorageNotificationDelivery().isAuthorized()
+    }
+    func sendReadyReview(_ id: UUID) async throws {
+        guard watchBanner, Bundle.main.bundleIdentifier == "com.codex.mac-cleanup.budget-fixture" else { throw PreviewError.disabled }
+        let content = UNMutableNotificationContent()
+        content.title = AppStrings.readyAlertTitle
+        content.body = AppStrings.qaWatchAlert
+        ReadyReviewRoute(id: id).attach(to: content)
+        try await UNUserNotificationCenter.current().add(.init(identifier: "fixture-ready-review", content: content, trigger: nil))
+    }
     func send(id: String, title: String, body: String, route: BudgetAlertRoute?) async throws { throw PreviewError.disabled }
 }
 #endif

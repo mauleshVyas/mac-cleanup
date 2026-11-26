@@ -35,7 +35,14 @@ struct CleanupRunReportView: View {
                         Text(AppStrings.cleanupWarningsSection).font(.headline).accessibilityAddTraits(.isHeader)
                         Text(report.problems.joined(separator: "\n\n")).textSelection(.enabled)
                     }
-                    rows(report.skipped, title: AppStrings.cleanupSkippedSection)
+                    rows(report.skipped, title: AppStrings.cleanupSkippedSection, offerWatches: true)
+                    if !model.readyWatches.offers.isEmpty, report.skipped.contains(where: { model.readyWatches.offer(for: $0.id, report: report.id) != nil }) {
+                        Text(AppStrings.watchDetail).font(.caption)
+                        if !model.preferences.scheduledChecksEnabled || !model.preferences.notificationsEnabled || !model.notificationsAuthorized {
+                            Text(AppStrings.watchPaused).font(.caption)
+                        }
+                        if model.readyWatches.isFull { Text(AppStrings.watchLimit).font(.caption) }
+                    }
                     if !report.skipped.isEmpty { Text(AppStrings.cleanupSkippedNextSteps).foregroundStyle(.secondary) }
                     rows(report.unfinished, title: AppStrings.cleanupUnfinishedSection)
                     rows(report.absent, title: AppStrings.cleanupAbsentSection)
@@ -101,7 +108,7 @@ struct CleanupRunReportView: View {
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private func rows(_ rows: [CleanupRunReport.Row], title: String) -> some View {
+    @ViewBuilder private func rows(_ rows: [CleanupRunReport.Row], title: String, offerWatches: Bool = false) -> some View {
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 Text(title).font(.headline).accessibilityAddTraits(.isHeader)
@@ -112,6 +119,16 @@ struct CleanupRunReportView: View {
                         if let detail = row.detail { Text(detail).foregroundStyle(.secondary) }
                     }
                     .accessibilityElement(children: .combine)
+                    if offerWatches, let offer = model.readyWatches.offer(for: row.id, report: report.id) {
+                        let existing = model.readyWatches.existing(offer)
+                        let action = existing == nil ? AppStrings.notifyWhenReady : AppStrings.stopWatching
+                        Button(action) {
+                            if let existing { model.readyWatches.remove(existing.id) }
+                            else { model.readyWatches.add(row.id, report: report.id) }
+                        }
+                        .accessibilityLabel(AppStrings.watchAction(action, label: row.label))
+                        .disabled(existing == nil && model.readyWatches.isFull)
+                    }
                 }
             }
         }

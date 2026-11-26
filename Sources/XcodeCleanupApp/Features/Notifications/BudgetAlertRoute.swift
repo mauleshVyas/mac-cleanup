@@ -42,15 +42,15 @@ struct BudgetAlertRoute: Equatable, Sendable {
 /// OS callbacks are events, not scene state. Keep the latest cold-launch intent
 /// until the app can open its window, then deliver subsequent clicks directly.
 @MainActor
-final class BudgetAlertHandoff {
-    private var pending: BudgetAlertRoute?
-    private var open: ((BudgetAlertRoute) -> Void)?
+final class AlertHandoff<Route> {
+    private var pending: Route?
+    private var open: ((Route) -> Void)?
 
-    func receive(_ route: BudgetAlertRoute) {
+    func receive(_ route: Route) {
         if let open { open(route) } else { pending = route }
     }
 
-    func connect(_ handler: @escaping (BudgetAlertRoute) -> Void) {
+    func connect(_ handler: @escaping (Route) -> Void) {
         open = handler
         if let route = pending {
             pending = nil
@@ -58,3 +58,5 @@ final class BudgetAlertHandoff {
         }
     }
 }
+
+typealias BudgetAlertHandoff = AlertHandoff<BudgetAlertRoute>

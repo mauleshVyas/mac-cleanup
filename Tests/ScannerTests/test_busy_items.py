@@ -155,7 +155,7 @@ class BusyItemTests(unittest.TestCase):
                 result = ENGINE.apply_cleanup(args)
             self.assertEqual([i["id"] for i in result["results"]], ["one", "three"])
             self.assertEqual(result["skipped"], [{"id": "two", "label": "two", "path": str(paths[1]),
-                                                "reason": ENGINE.PolicyMessages.BUSY_PATH.format(path=paths[1])}])
+                                                "kind": "busy", "reason": ENGINE.PolicyMessages.BUSY_PATH.format(path=paths[1])}])
             self.assertIsNone(result["failure"])
             self.assertTrue(paths[1].exists())
             self.assertFalse(paths[0].exists())

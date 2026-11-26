@@ -49,19 +49,21 @@ func fixtureRoot() throws -> AXUIElement {
 
 /// Real delivery smoke test. Start this before launching the authorized banner fixture.
 /// Never act on another app's notification, a permission prompt, or a generic button.
-func openBudgetBanner(namedAction: Bool) throws {
+func openFixtureBanner(namedAction: Bool, watch: Bool) throws {
     guard let center = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first
     else { throw CheckFailure("Notification Center is unavailable") }
     let ax = AXUIElementCreateApplication(center.processIdentifier)
     let deadline = Date().addingTimeInterval(30)
     repeat {
         let windows = attr(ax, kAXWindowsAttribute) as? [AXUIElement] ?? []
-        for e in flatten(windows) where string(e, kAXRoleAttribute) == "AXGroup"
-            && label(e).contains("Demo:QA exceeded its test budget. Open to review the fixture bundles. No real files are used.") {
+        let body = watch ? "Mac Cleanup Fixture: the synthetic watched item can be reviewed. No real files are used."
+                         : "Demo:QA exceeded its test budget. Open to review the fixture bundles. No real files are used."
+        for e in flatten(windows) where string(e, kAXRoleAttribute) == "AXGroup" && label(e).contains(body) {
             var raw: CFArray?
             AXUIElementCopyActionNames(e, &raw)
             let names = raw as? [String] ?? []
-            guard let review = names.first(where: { $0 == "Review Test Bundles…" || $0.hasPrefix("Name:Review Test Bundles…\n") }),
+            let title = watch ? "Review Item" : "Review Test Bundles…"
+            guard let review = names.first(where: { $0 == title || $0.hasPrefix("Name:" + title + "\n") }),
                   names.contains(kAXPressAction) else { continue }
             if CommandLine.arguments.contains("--closed-window") {
                 let app = try fixtureRoot()
@@ -76,7 +78,7 @@ func openBudgetBanner(namedAction: Bool) throws {
             }
             let action = namedAction ? review : kAXPressAction
             try expect(AXUIElementPerformAction(e, action as CFString) == .success, "System did not accept the fixture action")
-            print(namedAction ? "Opened named Review Test Bundles action" : "Opened default budget banner action")
+            print(namedAction ? "Opened named " + title + " action" : "Opened fixture banner")
             return
         }
         Thread.sleep(forTimeInterval: 0.15)
@@ -87,7 +89,8 @@ func openBudgetBanner(namedAction: Bool) throws {
 func run() throws {
     try expect(AXIsProcessTrusted(), "Accessibility access is unavailable")
     if CommandLine.arguments.contains("--banner") || CommandLine.arguments.contains("--banner-action") {
-        try openBudgetBanner(namedAction: CommandLine.arguments.contains("--banner-action"))
+        try openFixtureBanner(namedAction: CommandLine.arguments.contains("--banner-action"),
+                              watch: CommandLine.arguments.contains("--ready-watch-banner"))
     }
     let root = try fixtureRoot()
     func windows() -> [AXUIElement] { flatten(attr(root, kAXWindowsAttribute) as? [AXUIElement] ?? []) }
@@ -109,6 +112,23 @@ func run() throws {
         return
     }
     let trashReceipt = CommandLine.arguments.contains("--receipt-trash")
+    if CommandLine.arguments.contains("--ready-watch-banner") {
+        let sheet = flatten([try get("AXSheet", "")]).map(label).joined(separator: "\n")
+        try expect(sheet.contains("/private/tmp/mac-cleanup-preview/other") && !sheet.contains("/private/tmp/mac-cleanup-preview/cache"),
+                   "Notification did not open exactly the watched item")
+        try press(get("AXButton", "Cancel"))
+        print("PASS: native alert opened a fresh, one-item review; cancelled")
+        return
+    }
+    if CommandLine.arguments.contains("--ready-watch") {
+        try press(get("AXButton", "Notify When Ready"))
+        try press(get("AXButton", "Stop Watching"))
+        _ = try get("AXButton", "Notify When Ready")
+        try press(get("AXButton", "Done"))
+        _ = try until({ find("AXSheet", "") == nil ? root : nil }, "Receipt did not close")
+        print("PASS: opt in, cancel the watch, and close the receipt without cleaning")
+        return
+    }
     if CommandLine.arguments.contains("--planner") {
         if find("AXWindow", "Overview") == nil {
             if find("AXButton", "Open Mac Cleanup") == nil { try press(extras()) }

@@ -10,6 +10,24 @@ struct NotificationSettingsView: View {
     @Bindable var model: CleanupModel
     var body: some View {
         Form {
+            if !model.readyWatches.entries.isEmpty {
+                Section(AppStrings.watchedItems) {
+                    ForEach(model.readyWatches.entries) { entry in
+                        LabeledContent {
+                            Button(AppStrings.stopWatching) { model.readyWatches.remove(entry.id) }
+                                .accessibilityLabel(AppStrings.watchAction(AppStrings.stopWatching, label: entry.label))
+                        } label: {
+                            Text(entry.label)
+                            Text(entry.watch.path).textSelection(.enabled)
+                            Text(entry.sent ? AppStrings.alreadyNotified : AppStrings.waitingForIdle)
+                        }
+                    }
+                    Text(AppStrings.watchDetail).font(.caption)
+                    if !model.preferences.notificationsEnabled || !model.preferences.scheduledChecksEnabled || !model.notificationsAuthorized {
+                        Text(AppStrings.watchPaused).font(.caption)
+                    }
+                }
+            }
             Section(AppStrings.notificationTypes) {
                 Toggle(AppStrings.notificationsMaster, isOn: Binding(
                     get: { model.preferences.notificationsEnabled }, set: model.setNotificationsEnabled))

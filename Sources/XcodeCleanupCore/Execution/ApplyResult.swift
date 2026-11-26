@@ -12,10 +12,15 @@ public struct AppliedItem: Codable, Sendable {
 }
 
 public struct SkippedCleanupItem: Codable, Identifiable, Sendable {
+    public let kind: String?
     public let id: String
     public let label: String
     public let path: String?
     public let reason: String
+
+    init(kind: String? = nil, id: String, label: String, path: String?, reason: String) {
+        self.kind = kind; self.id = id; self.label = label; self.path = path; self.reason = reason
+    }
 }
 
 public struct ApplyResult: Codable, Sendable {

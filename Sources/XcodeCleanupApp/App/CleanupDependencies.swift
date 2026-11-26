@@ -24,9 +24,21 @@ extension CleanupService: CleanupOperations {}
 protocol StorageNotificationDelivery: Sendable {
     func isAuthorized() async -> Bool
     func send(id: String, title: String, body: String, route: BudgetAlertRoute?) async throws
+    func sendReadyReview(_ id: UUID) async throws
+}
+
+extension StorageNotificationDelivery {
+    func sendReadyReview(_ id: UUID) async throws { throw CocoaError(.featureUnsupported) }
 }
 
 struct SystemStorageNotificationDelivery: StorageNotificationDelivery {
+    func sendReadyReview(_ id: UUID) async throws {
+        let content = UNMutableNotificationContent()
+        content.title = AppStrings.readyAlertTitle
+        content.body = AppStrings.readyAlertBody
+        ReadyReviewRoute(id: id).attach(to: content)
+        try await UNUserNotificationCenter.current().add(.init(identifier: "mac-cleanup.ready." + id.uuidString, content: content, trigger: nil))
+    }
     func isAuthorized() async -> Bool {
         await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized
     }

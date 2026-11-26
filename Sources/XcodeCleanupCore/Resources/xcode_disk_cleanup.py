@@ -2639,7 +2639,7 @@ def apply_cleanup(args: argparse.Namespace) -> dict[str, Any]:
 
     def record_skip(item: dict[str, Any], error: BusyCandidateError) -> None:
         skipped.append({"id": item["id"], "label": item.get("label", item["id"]),
-                        "path": item.get("path"), "reason": str(error)})
+                        "path": item.get("path"), "kind": "busy", "reason": str(error)})
         skipped_ids.add(item["id"])
 
     process_token = _PROCESS_SNAPSHOT.set({})
