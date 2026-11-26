@@ -54,8 +54,8 @@ struct OverviewView: View {
                         ]) { destination in
                             CategoryCard(
                                 destination: destination,
-                                count: model.candidates(for: destination).count,
-                                bytes: model.bytes(for: destination)
+                                count: destination == .systemData ? (model.systemData?.ranked.count ?? 0) : model.candidates(for: destination).count,
+                                bytes: destination == .systemData ? nil : model.bytes(for: destination)
                             ) {
                                 model.destination = destination
                             }
@@ -235,7 +235,7 @@ private struct MetricCard: View {
 private struct CategoryCard: View {
     let destination: CleanupDestination
     let count: Int
-    let bytes: UInt64
+    let bytes: UInt64?
     let action: () -> Void
 
     var body: some View {
@@ -256,8 +256,9 @@ private struct CategoryCard: View {
                     Text(AppStrings.resultsCount(count))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text(StorageFormat.bytes(bytes))
-                        .font(.subheadline.monospacedDigit().bold())
+                    if let bytes {
+                        Text(StorageFormat.bytes(bytes)).font(.subheadline.monospacedDigit().bold())
+                    } else { Text(AppStrings.inspectSizes).font(.caption) }
                 }
                 .font(.subheadline)
             }

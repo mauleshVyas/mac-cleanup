@@ -112,6 +112,25 @@ func run() throws {
         return
     }
     let trashReceipt = CommandLine.arguments.contains("--receipt-trash")
+    if CommandLine.arguments.contains("--system-data") {
+        _ = try get("AXHeading", "Measured locations")
+        _ = try get("AXStaticText", "3 MB")
+        _ = try get("AXStaticText", "1 MB")
+        _ = try get("AXHeading", "No complete size")
+        _ = try get("AXStaticText", "unreadable")
+        try expect(find("AXStaticText", "build/nested") == nil && find("AXButton", "Move to Trash") == nil,
+                   "System Data double-counted a nested scope or offered cleanup")
+        // Both actions replace their accessibility subtree; assert the resulting
+        // state even if the original element is already invalid on return.
+        let reveal = try get("AXButton", "Reveal build in Finder")
+        _ = AXUIElementPerformAction(reveal, kAXPressAction as CFString)
+        let okay = try get("AXButton", "OK")
+        _ = AXUIElementPerformAction(okay, kAXPressAction as CFString)
+        _ = try until({ find("AXButton", "OK") == nil && find("AXHeading", "Measured locations") != nil ? root : nil },
+                      "Finder fallback did not dismiss")
+        print("PASS: ranked measured scopes, unknown size, no nested duplicate, safe missing-folder Finder action")
+        return
+    }
     if CommandLine.arguments.contains("--ready-watch-banner") {
         let sheet = flatten([try get("AXSheet", "")]).map(label).joined(separator: "\n")
         try expect(sheet.contains("/private/tmp/mac-cleanup-preview/other") && !sheet.contains("/private/tmp/mac-cleanup-preview/cache"),

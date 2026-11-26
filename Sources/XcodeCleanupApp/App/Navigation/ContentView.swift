@@ -44,7 +44,7 @@ struct ContentView: View {
                 }
                 .navigationTitle(model.destination.title)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if model.destination != .staged && model.destination != .projectBundles { CandidateSelectionBar(model: model) }
+                    if ![.staged, .projectBundles, .systemData].contains(model.destination) { CandidateSelectionBar(model: model) }
                 }
                 .toolbar { toolbar }
         }
@@ -114,6 +114,11 @@ struct ContentView: View {
                 OverviewView(model: model, reviewCleanup: model.presentSelectedReview)
             case .growth:
                 StorageInsightsView(model: model)
+            case .systemData:
+                if let breakdown = model.systemData {
+                    SystemDataView(breakdown: breakdown, warnings: model.auditSession?.payload.measurementWarnings ?? [],
+                                   query: model.searchText, reveal: model.revealMeasurement, openSettings: model.openStorageSettings)
+                }
             case .guidance:
                 ScanGuidanceView(model: model)
             default:

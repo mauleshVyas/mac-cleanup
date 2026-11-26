@@ -27,6 +27,7 @@ class PolicyMessages:
     MCP_LOGS = "{provider} logs"
     MEASUREMENT_LIMIT = "Growth measurements inspected only the first {limit} entries in {path}; additional paths may be missing from history."
     MEASUREMENT_UNAVAILABLE = "A complete size could not be measured. Access restrictions, a timeout, or changes during scanning may be responsible."
+    INSPECTION_PARTIAL = "Some app or personal-data locations could not be completely measured during the bounded scan."
     BUNDLE_PROTECTION = "Bundles protected by {kind}: {count}. No cleanup is authorized by this explanation."
     BLOCKED_ACTIVITY = "The owning app is active or process inspection is unavailable. Quit it normally, then check again."
     BLOCKED_OPEN_LOG = "This log has an open writer, or open-file inspection is unavailable. Close the owning app normally and check again."

@@ -19,7 +19,8 @@ enum CleanupReportPreview {
         defaults.removePersistentDomain(forName: suite)
         let budget = mode == "budget-alert" || mode == "workspace-growth"
         let watchBanner = mode == "ready-watch-banner" && Bundle.main.bundleIdentifier == "com.codex.mac-cleanup.budget-fixture"
-        let service = try PreviewOperations(selection: ["selection", "retry-review", "ready-watch", "planner"].contains(mode) || watchBanner, budget: budget)
+        let service = try PreviewOperations(selection: ["selection", "retry-review", "ready-watch", "planner"].contains(mode) || watchBanner,
+                                            budget: budget, systemData: mode == "system-data")
         let model = CleanupModel(defaults: defaults, service: service, notificationDelivery: PreviewNotifications(watchBanner: watchBanner),
                                  loadPersistedData: false, startMonitoring: false,
                                  storage: MenuBarStorage(capacityReader: {
@@ -28,7 +29,11 @@ enum CleanupReportPreview {
                                      guard mode == "staged-presence" else { return .present }
                                      return item.candidateID == "gone" ? .missing : (item.candidateID == "unknown" ? .unverified : .present)
                                  })
-        if mode == "planner" {
+        if mode == "system-data" {
+            model.destination = .systemData
+            model.scan()
+            return model
+        } else if mode == "planner" {
             model.scan()
             return model
         } else if mode == "retry-review" || mode == "ready-watch" || watchBanner {
@@ -169,7 +174,7 @@ enum CleanupReportPreview {
 private enum PreviewError: Error { case disabled }
 private struct PreviewOperations: CleanupOperations {
     let session: AuditSession
-    init(selection: Bool, budget: Bool) throws {
+    init(selection: Bool, budget: Bool, systemData: Bool) throws {
         let candidates: [[String: Any]] = selection ? [
             ("cache", AppStrings.cleanupPreviewCache, false), ("other", AppStrings.cleanupPreviewOther, false),
             ("protected", AppStrings.cleanupPreviewProtected, true)
@@ -180,9 +185,17 @@ private struct PreviewOperations: CleanupOperations {
                     "reason": AppStrings.cleanupPreviewLabel, "evidence": [], "regeneration_cost": AppStrings.cleanupPreviewLabel,
                     "fingerprint": ["device": 1, "inode": index + 1, "uid": 501, "modified_ns": 3, "bytes": 1048576]]
         } : []
+        let fixtureRoot = "/private/tmp/mac-cleanup-preview/"
+        let measured: [[String: Any]] = systemData ? ["build", "build/nested", "logs"].enumerated().map { index, path in
+            ["id": "storage:" + fixtureRoot + path, "label": path, "category": AppStrings.cleanupPreviewCache,
+             "path": fixtureRoot + path, "bytes": (3 - index) * 1_048_576]
+        } : []
+        let issues: [[String: Any]] = systemData ? [["id": "denied", "kind": "measurement", "group": "access",
+            "source": "mail", "path": fixtureRoot + "unreadable", "detail": AppStrings.coverageNotes]] : []
         let data = try budget ? BudgetReviewFixture.data() : JSONSerialization.data(withJSONObject: [
             "schema_version": 2, "created_at": "fixture", "host": "fixture", "home": "/private/tmp/mac-cleanup-preview",
-            "applications": "/Applications", "candidate_bytes": 0, "actionable_bytes": 0, "bytes_by_risk": [:], "candidates": candidates
+            "applications": "/Applications", "candidate_bytes": 0, "actionable_bytes": 0, "bytes_by_risk": [:], "candidates": candidates,
+            "storage_measurements": measured, "scan_issues": issues
         ])
         let payload = try JSONDecoder().decode(AuditPayload.self, from: data)
         let root = URL(fileURLWithPath: "/private/tmp/mac-cleanup-preview")

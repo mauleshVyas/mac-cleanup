@@ -48,7 +48,7 @@ struct Sidebar: View {
                 )
                 SidebarRow(
                     destination: .systemData,
-                    count: model.candidates(for: .systemData).count
+                    count: model.systemData?.ranked.count
                 )
             }
 

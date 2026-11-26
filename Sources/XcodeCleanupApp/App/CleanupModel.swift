@@ -7,6 +7,7 @@ import XcodeCleanupCore
 @Observable
 final class CleanupModel {
     var auditSession: AuditSession?
+    var systemData: SystemDataBreakdown?
     var selectedIDs: Set<String> = []
     var stagedItems: [StagedTrashItem]
     let stagedInventory: StagedPresenceInventory
@@ -239,6 +240,7 @@ final class CleanupModel {
                     return
                 }
                 auditSession = session
+                systemData = SystemDataBreakdown(payload: session.payload)
                 scanIssues = session.payload.scanIssues ?? []
                 scanLifecycle.finish(runID, succeeded: true)
                 scannedPreferences = policy
@@ -816,6 +818,11 @@ final class CleanupModel {
     func reveal(_ candidate: CleanupCandidate) {
         guard let path = candidate.path else { return }
         revealPath(path)
+    }
+
+    func revealMeasurement(_ row: StorageMeasurement) {
+        guard systemData?.ranked.contains(row) == true else { return }
+        revealPath(row.path)
     }
 
     func reveal(_ item: StagedTrashItem) {

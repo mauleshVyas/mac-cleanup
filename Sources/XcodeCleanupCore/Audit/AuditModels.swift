@@ -125,6 +125,8 @@ public struct AuditPayload: Codable, Sendable {
     public let bytesByRisk: [String: UInt64]
     public let candidates: [CleanupCandidate]
     public let storageMeasurements: [StorageMeasurement]?
+    /// Inspection-only sizes; not growth history or a source of cleanup candidates.
+    public var inspectionMeasurements: [StorageMeasurement]? = nil
     public let testProductWorkspaces: [TestProductWorkspace]?
     /// Diagnostic bundle names and reasons; never a source of cleanup targets.
     public let keptTestBundles: [String: [String: String]]?
@@ -142,6 +144,7 @@ public struct AuditPayload: Codable, Sendable {
         case bytesByRisk = "bytes_by_risk"
         case candidates
         case storageMeasurements = "storage_measurements"
+        case inspectionMeasurements = "inspection_measurements"
         case testProductWorkspaces = "test_product_workspaces"
         case keptTestBundles = "kept_test_bundles"
         case measurementWarnings = "measurement_warnings"

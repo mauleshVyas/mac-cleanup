@@ -63,6 +63,7 @@ _AUDIT_MEASUREMENTS: contextvars.ContextVar[dict[str, int | None] | None] = cont
     "audit_measurements", default=None
 )
 _AUDIT_ISSUES: contextvars.ContextVar[list[dict[str, Any]] | None] = contextvars.ContextVar("audit_issues", default=None)
+_INSPECTION_SIZES: contextvars.ContextVar[dict[Path, int | None] | None] = contextvars.ContextVar("inspection_sizes", default=None)
 _PROCESS_SNAPSHOT: contextvars.ContextVar[dict[str, tuple[str, ...] | None] | None] = contextvars.ContextVar(
     "process_snapshot", default=None
 )
@@ -1869,11 +1870,17 @@ def sizes_for_paths(paths: Iterable[Path], timeout: int = 300) -> dict[Path, int
     existing = [path for path in paths if path.exists() and not path.is_symlink()]
     if not existing:
         return {}
+    # Keep complete inspection evidence separate from eligibility, raw candidate
+    # estimates, and stored growth history. Partial du output is not a reading.
+    inspection = _INSPECTION_SIZES.get()
+    if inspection is not None:
+        inspection.update(dict.fromkeys(existing))
     try:
         result = run(["/usr/bin/du", "-sk", *map(str, existing)], timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return {}
     sizes: dict[Path, int] = {}
+    duplicate = set()
     for line in result.stdout.splitlines():
         fields = line.split("\t", 1)
         if len(fields) != 2:
@@ -1881,10 +1888,36 @@ def sizes_for_paths(paths: Iterable[Path], timeout: int = 300) -> dict[Path, int
         if len(fields) != 2:
             continue
         try:
-            sizes[Path(fields[1])] = int(fields[0]) * 1024
+            path, blocks = Path(fields[1]), int(fields[0])
+            if path in sizes:
+                duplicate.add(path)
+            if blocks >= 0:
+                sizes[path] = blocks * 1024
         except ValueError:
             continue
+    if inspection is not None and result.returncode == 0 and not result.stderr.strip():
+        for path in existing:
+            if path not in duplicate and path in sizes:
+                inspection[path] = sizes[path]
     return sizes
+
+
+def inspection_measurements(candidates: list[Candidate], history: list[dict[str, Any]],
+                            warnings: list[str], exclusions: list[str]) -> list[dict[str, Any]]:
+    sizes = _INSPECTION_SIZES.get() or {}
+    if any(size is None and not path_is_excluded(str(path), exclusions) for path, size in sizes.items()):
+        warnings.append(PolicyMessages.INSPECTION_PARTIAL)
+    known = {row["path"] for row in history}
+    rows = []
+    for item in candidates:
+        if (not item.path or item.path in known or not item.id.startswith(("personal:", "app-support:"))
+                or path_is_excluded(item.path, exclusions)):
+            continue
+        size = sizes.get(Path(item.path))
+        if size is not None:
+            rows.append({"id": "storage:" + item.path, "label": item.label, "category": item.category,
+                         "path": item.path, "bytes": size, "project": None})
+    return rows
 
 
 def inspect_installed_apps(home: Path, applications: Path) -> list[Candidate]:
@@ -2148,6 +2181,7 @@ def audit(args: argparse.Namespace) -> dict[str, Any]:
     # Measurement reuse is scoped to this read-only audit only. Never carry a
     # cached size into preflight or across any cleanup mutation.
     token = _AUDIT_MEASUREMENTS.set({})
+    inspection_token = _INSPECTION_SIZES.set({})
     issue_token = _AUDIT_ISSUES.set([])
     process_token = _PROCESS_SNAPSHOT.set({})
     try:
@@ -2155,6 +2189,7 @@ def audit(args: argparse.Namespace) -> dict[str, Any]:
             return perform_recheck(args)
         return perform_audit(args)
     finally:
+        _INSPECTION_SIZES.reset(inspection_token)
         _AUDIT_MEASUREMENTS.reset(token)
         _AUDIT_ISSUES.reset(issue_token)
         _PROCESS_SNAPSHOT.reset(process_token)
@@ -2313,6 +2348,7 @@ def perform_audit(args: argparse.Namespace) -> dict[str, Any]:
         "test_product_workspaces": workspaces,
         "kept_test_bundles": kept_by_workspace,
         "storage_measurements": measurements,
+        "inspection_measurements": inspection_measurements(candidates, measurements, measurement_warnings, policy["excluded_paths"]),
         "measurement_warnings": measurement_warnings,
         "scan_issues": _AUDIT_ISSUES.get() or [],
         "candidate_bytes": sum(item.bytes for item in candidates),

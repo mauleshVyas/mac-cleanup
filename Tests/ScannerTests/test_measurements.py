@@ -23,6 +23,28 @@ def measurement_scope():
 
 
 class MeasurementTests(unittest.TestCase):
+    def test_inspection_sizes_require_complete_output_and_do_not_enter_history(self):
+        with tempfile.TemporaryDirectory() as directory, measurement_scope():
+            home = Path(directory).resolve()
+            mail = home / "Library/Mail"
+            mail.mkdir(parents=True)
+            for status, stderr, blocks, expected in [(0, "", 0, [0]), (0, "", 7, [7168]),
+                                                      (1, "denied", 7, []), (0, "warning", 7, [])]:
+                token = ENGINE._INSPECTION_SIZES.set({})
+                try:
+                    output = subprocess.CompletedProcess([], status, f"{blocks}\t{mail}\n", stderr)
+                    with mock.patch.object(ENGINE, "run", return_value=output):
+                        candidates = ENGINE.inspect_protected_personal_data(home)
+                    history = ENGINE.storage_measurements(home, candidates, [], [])
+                    self.assertFalse(any(item["path"] == str(mail) for item in history))
+                    notes = []
+                    rows = ENGINE.inspection_measurements(candidates, history, notes, [])
+                    self.assertEqual([row["bytes"] for row in rows], expected)
+                    self.assertEqual(bool(notes), not expected)
+                    self.assertEqual(ENGINE.inspection_measurements(candidates, history, [], [str(mail)]), [])
+                finally:
+                    ENGINE._INSPECTION_SIZES.reset(token)
+
     def candidate(self, path, **kwargs):
         return ENGINE.candidate_for_path(candidate_id=path.name, category="Fixture", label=path.name,
             path=path, risk="regenerable", action="trash-path", reason="Fixture", evidence=[], regeneration_cost="Fixture",
