@@ -66,7 +66,9 @@ extension CleanupModel {
     }
 
     func bytes(for destination: CleanupDestination) -> UInt64 {
-        if destination == .staged { return stagedItems.reduce(0) { $0 + $1.logicalBytes } }
+        if destination == .staged {
+            return StagedTrashReview(items: stagedItems.filter { stagedInventory.states[$0] == .present })?.bytes ?? 0
+        }
         return candidates(for: destination).reduce(0) { $0 + $1.bytes }
     }
 }

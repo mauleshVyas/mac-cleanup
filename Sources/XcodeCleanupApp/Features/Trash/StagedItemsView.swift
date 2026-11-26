@@ -10,6 +10,7 @@ import XcodeCleanupCore
 
 struct StagedItemsView: View {
     let model: CleanupModel
+    @Environment(\.scenePhase) private var scenePhase
 
     private var groups: [StagedSession] {
         Dictionary(grouping: model.stagedItems) { item in
@@ -21,6 +22,7 @@ struct StagedItemsView: View {
 
     var body: some View {
         let selected = model.selectedStagedActionItems
+        let availableIDs = Set(model.stagedItems.filter { model.stagedInventory.states[$0] == .present }.map(\.id))
         let selectedSize = StorageFormat.bytes(StagedTrashReview(items: selected)?.bytes ?? 0)
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
@@ -29,14 +31,15 @@ struct StagedItemsView: View {
                         .font(.title2.bold())
                     Spacer()
                     VStack(alignment: .trailing) {
-                        Text(StorageFormat.bytes(model.bytes(for: .staged))).font(.title2.monospacedDigit())
+                        Text(model.verifiedStagedCount == nil ? AppStrings.StagedActions.presence(nil) :
+                                StorageFormat.bytes(model.bytes(for: .staged))).font(.title2.monospacedDigit())
                         Text(AppStrings.stillInTrash).font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 Text(AppStrings.trashAccounting).foregroundStyle(.secondary)
                 HStack {
-                    Button(AppStrings.selectAll) { model.selectedStagedIDs = Set(model.stagedItems.map(\.id)) }
-                        .disabled(model.stagedItems.isEmpty || model.selectedStagedIDs.count == model.stagedItems.count)
+                    Button(AppStrings.selectAll) { model.selectedStagedIDs = availableIDs }
+                        .disabled(availableIDs.isEmpty || model.selectedStagedIDs == availableIDs)
                     Button(AppStrings.clearSelection) { model.selectedStagedIDs = [] }
                         .disabled(model.selectedStagedIDs.isEmpty)
                     Spacer()
@@ -76,10 +79,17 @@ struct StagedItemsView: View {
             Divider()
             HStack {
                 Button(AppStrings.openTrash, action: model.openTrash)
+                Button(AppStrings.StagedActions.verify) {
+                    Task { await model.stagedInventory.refresh(model.stagedItems) }
+                }
                 Spacer()
                 Button(AppStrings.revealAudit, action: model.revealAudit).disabled(model.auditSession == nil)
             }
             .padding(14)
+        }
+        .task(id: model.stagedItems) { await model.stagedInventory.refresh(model.stagedItems) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await model.stagedInventory.refresh(model.stagedItems) } }
         }
     }
 
@@ -92,17 +102,20 @@ private struct StagedItemRow: View {
     let targetSize: String
 
     var body: some View {
+        let presence = model.stagedInventory.states[item]
+        let status = AppStrings.StagedActions.presence(presence)
         HStack(spacing: 12) {
             Toggle(isOn: Binding(
                 get: { model.selectedStagedIDs.contains(item.id) },
                 set: { checked in
-                    guard model.canOpenStagedActions else { return }
+                    guard model.canOpenStagedActions, presence == .present else { return }
                     if checked { model.selectedStagedIDs.insert(item.id) } else { model.selectedStagedIDs.remove(item.id) }
                 }
             )) {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.label).font(.headline)
+                        Text(status).font(.callout)
                         Text(item.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                         if item.originalPath == nil {
                             Text(AppStrings.restoreUnavailable).font(.caption).foregroundStyle(.secondary)
@@ -114,20 +127,23 @@ private struct StagedItemRow: View {
                 .contentShape(Rectangle())
             }
             .toggleStyle(.checkbox)
-            .accessibilityLabel(AppStrings.selectStagedLabel(item.label))
+            .accessibilityLabel(AppStrings.StagedActions.row(label: item.label, status: status))
+            .disabled(presence != .present)
 
-            Menu {
-                actions
-            } label: {
-                Label(AppStrings.StagedActions.actions, systemImage: "ellipsis.circle")
+            if presence == .present {
+                Menu {
+                    actions
+                } label: {
+                    Label(AppStrings.StagedActions.actions, systemImage: "ellipsis.circle")
+                }
+                .fixedSize()
+                .accessibilityLabel(AppStrings.StagedActions.menuLabel(for: item.label))
+                .accessibilityHint(scopeDescription)
             }
-            .fixedSize()
-            .accessibilityLabel(AppStrings.StagedActions.menuLabel(for: item.label))
-            .accessibilityHint(scopeDescription)
         }
         .padding(14)
         .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
-        .contextMenu { actions }
+        .contextMenu { if presence == .present { actions } }
         .disabled(!model.canOpenStagedActions)
     }
 
@@ -184,7 +200,7 @@ struct StagedDeletionReviewSheet: View {
                     }
                 }
             }
-            if !review.matches(currentItems: model.stagedItems) {
+            if !isCurrent {
                 Label(AppStrings.stagedSelectionChanged, systemImage: "exclamationmark.triangle")
             }
             HStack {
@@ -193,11 +209,15 @@ struct StagedDeletionReviewSheet: View {
                 Button(AppStrings.deletePermanently, role: .destructive) {
                     if model.deleteStagedPermanently(review) { dismiss() }
                 }
-                .disabled(model.isWorking || !review.matches(currentItems: model.stagedItems))
+                .disabled(model.isWorking || !isCurrent)
             }
         }
         .padding(24)
         .frame(width: 700, height: 510)
+    }
+
+    private var isCurrent: Bool {
+        review.matches(currentItems: model.stagedItems) && review.items.allSatisfy { model.stagedInventory.states[$0] == .present }
     }
 }
 
@@ -219,7 +239,7 @@ struct RestoreReviewSheet: View {
                 Button(AppStrings.restoreConfirm) {
                     if model.restoreReviewedItem(item) { dismiss() }
                 }
-                .disabled(model.isWorking || !model.stagedItems.contains(item))
+                .disabled(model.isWorking || !model.stagedItems.contains(item) || model.stagedInventory.states[item] != .present)
             }
         }
         .padding(24)

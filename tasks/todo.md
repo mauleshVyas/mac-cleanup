@@ -165,3 +165,17 @@
 - 128 Swift tests (85 core, 37 app Swift Testing, 6 XCTest) and 104 Python scanner tests passed once writable space was available. The service regression test uses temporary files; an unrepresentable logical total no longer interrupts reporting of confirmed deletions.
 - Both receipt fixtures passed native accessibility checks for readouts, allowed buttons and dismissal: a 3 GB Trash move on an unchanged volume, and a permanent deletion with one already-absent item and one missing disk reading. No spoken VoiceOver session, real permanent deletion, or Intel runtime test was performed.
 - Built 2.8.0 (21) at `dist/share.uffMt8/Mac-Cleanup-2.8.0-universal.zip`. Verified the extracted app's ad-hoc signature, arm64 and x86_64 slices, macOS 14.0 minimum in both, and original installed icon byte for byte. No notarization, install or push.
+
+## Next release roadmap — one verified feature per commit
+
+1. [x] **Live Trash receipts.** Tracked names are checked without following symlinks on opening the view, reactivation, manual recheck, review and confirmation. Missing/unverified records remain visible but never increase actionable totals. Verified with 137 Swift tests and a native accessibility fixture: Select All included only the confirmed present item, and Cancel dismissed the exact-path review. No real Trash operation or spoken VoiceOver test.
+2. [ ] **Recover a failed selection.** Reconcile only uncompleted, previously reviewed identities against a fresh scan. Explain exclusions and offer a new review, never an automatic retry. Test changed, disappeared, busy and previously completed items.
+3. [ ] **Recurring workspace growth.** Compare repeated test-product measurements within the same scope. Show measured growth and gaps with accessible labels; link back to the exact workspace. Only claim growth since a cleanup when a matching baseline exists.
+4. [ ] **Free-space goal planner.** Subtract measured free space from a user-entered target; suggest eligible low-rebuild-cost items first, with logical estimates and a separate review. Test unknown readings, insufficient candidates and already-met targets.
+5. [ ] **Notify when review is possible.** Opt in for a specific busy item. Recheck during an idle scan, expire stale watches and deep-link to review only; no automatic mutation.
+6. [ ] **System Data breakdown.** Rank measured non-overlapping scopes; show unmeasured and restricted areas explicitly. Provide Finder navigation and text equivalents, not a guessed total.
+7. [ ] **Session history and restore.** Persist bounded local operation receipts and observed capacity separately from current file eligibility. Batch restore requires exact identity checks, collision handling and its own review.
+8. [ ] **Distribution on another Mac.** Exercise the existing release runbook; actual notarization requires authorized Developer ID credentials and Apple submission, and first-launch acceptance needs a second Mac. Never substitute an ad-hoc signature for that evidence.
+
+For each point: prove behavior with synthetic data, check affected accessible labels and controls, record results here and commit locally before implementing the next point. Leave the original icon, installed app, real user files and remote repo alone. If storage blocks verification, use Mac Cleanup for a measured proposal; moving files and permanently deleting them are separate approvals.
+- [ ] Document completed checkpoints, exact verification and remaining external requirements before handoff.

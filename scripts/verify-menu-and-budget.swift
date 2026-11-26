@@ -99,6 +99,22 @@ func run() throws {
         return
     }
     let trashReceipt = CommandLine.arguments.contains("--receipt-trash")
+    if CommandLine.arguments.contains("--staged-presence") {
+        for (state, enabled) in [("Still in Trash", true), ("No longer in Trash", false), ("Can’t verify this item", false)] {
+            let row = try get("AXCheckBox", state)
+            try expect((attr(row, kAXEnabledAttribute) as? Bool) == enabled, "Wrong availability: " + state)
+        }
+        try press(get("AXButton", "Select All"))
+        _ = try get("AXStaticText", "Selected: 1 item")
+        try press(get("AXButton", "Delete Permanently…"))
+        _ = try get("AXSheet", "")
+        let review = flatten([try get("AXSheet", "")]).map(label).joined(separator: "\n")
+        try expect(review.contains("/fixture/Trash/ok") && !review.contains("/fixture/Trash/gone")
+                   && !review.contains("/fixture/Trash/unknown"), "Review includes the wrong fixtures")
+        try press(get("AXButton", "Cancel"))
+        print("PASS: receipt states, selective actions and cancel; nothing deleted")
+        return
+    }
     if trashReceipt || CommandLine.arguments.contains("--receipt-deleted") {
         let sheet = try get("AXSheet", "")
         let contents = flatten([sheet])

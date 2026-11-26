@@ -58,7 +58,7 @@ struct Sidebar: View {
                     destination: .protected,
                     count: model.candidates(for: .protected).count
                 )
-                SidebarRow(destination: .staged, count: model.stagedHistoryError == nil ? model.stagedItems.count : nil)
+                SidebarRow(destination: .staged, count: model.verifiedStagedCount)
             }
         }
         .listStyle(.sidebar)

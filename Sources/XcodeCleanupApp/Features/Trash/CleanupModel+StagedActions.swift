@@ -7,6 +7,11 @@ import AppKit
 import XcodeCleanupCore
 
 extension CleanupModel {
+    var verifiedStagedCount: Int? {
+        guard stagedHistoryError == nil, stagedItems.allSatisfy({ stagedInventory.states[$0] != nil }) else { return nil }
+        return stagedItems.filter { stagedInventory.states[$0] == .present }.count
+    }
+
     var canOpenStagedActions: Bool {
         !isWorking && !isPresentingPrompt && stagedHistoryError == nil
     }
@@ -14,18 +19,21 @@ extension CleanupModel {
     /// A missing or ambiguous selected receipt must not silently narrow the review.
     var selectedStagedActionItems: [StagedTrashItem] {
         let items = selectedStagedItems
-        guard items.count == selectedStagedIDs.count, Set(items.map(\.id)) == selectedStagedIDs else { return [] }
+        guard items.count == selectedStagedIDs.count, Set(items.map(\.id)) == selectedStagedIDs,
+              items.allSatisfy({ stagedInventory.states[$0] == .present }) else { return [] }
         return items
     }
 
     /// Opening either menu is read-only. Capture the shown receipts before offering a command.
     func stagedActionItems(for item: StagedTrashItem, selectedItems: [StagedTrashItem]) -> [StagedTrashItem] {
-        selectedStagedIDs.contains(item.id) ? selectedItems : [item]
+        guard stagedInventory.states[item] == .present else { return [] }
+        return selectedStagedIDs.contains(item.id) ? selectedItems : [item]
     }
 
     func presentStagedDeletion(for items: [StagedTrashItem]) {
         guard canOpenStagedActions,
-              let review = StagedTrashReview(items: items), review.matches(currentItems: stagedItems) else { return }
+              let review = StagedTrashReview(items: items), review.matches(currentItems: stagedItems),
+              stagedInventory.recheck(items) else { return }
         presentedStagedReview = review
     }
 
@@ -38,7 +46,7 @@ extension CleanupModel {
 
     func revealStagedItems(_ items: [StagedTrashItem]) {
         guard canOpenStagedActions, let review = StagedTrashReview(items: items),
-              review.matches(currentItems: stagedItems) else { return }
+              review.matches(currentItems: stagedItems), stagedInventory.recheck(items) else { return }
         guard items.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) else {
             showProblem(AppStrings.revealUnavailable)
             return

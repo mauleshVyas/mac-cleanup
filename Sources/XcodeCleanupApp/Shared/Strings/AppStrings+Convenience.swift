@@ -45,7 +45,7 @@ extension AppStrings {
     static let cleanupSuggestionTitle = "Cleanup opportunities are ready to review"
     static let scanEstimateNote = "Cleanup estimates are from the scan below; free space is live."
     static let liveStorageUnknown = "Live free space is unavailable. No low-space alert is sent without a valid reading."
-    static let stillInTrash = "In Trash · estimated size"
+    static let stillInTrash = "Verified in Trash · size at last scan"
     static let reviewStagedDeletion = "Review Selected Deletion…"
     static let stagedReviewTitle = "Review Permanent Deletion"
     static let stagedReviewMessage = "Only the exact items below will be permanently deleted. Other Trash contents stay untouched. This cannot be undone."

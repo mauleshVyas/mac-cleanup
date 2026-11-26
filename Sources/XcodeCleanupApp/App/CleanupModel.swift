@@ -9,6 +9,7 @@ final class CleanupModel {
     var auditSession: AuditSession?
     var selectedIDs: Set<String> = []
     var stagedItems: [StagedTrashItem]
+    let stagedInventory: StagedPresenceInventory
     var destination: CleanupDestination = .overview
     var budgetWorkspaceID: String?
     var pendingBudgetRoute: BudgetAlertRoute?
@@ -88,7 +89,9 @@ final class CleanupModel {
     init(defaults: UserDefaults = .standard, service: any CleanupOperations = CleanupService(),
          notificationDelivery: any StorageNotificationDelivery = SystemStorageNotificationDelivery(),
          loadPersistedData: Bool = true, startMonitoring: Bool = true, storage: MenuBarStorage? = nil,
-         stagedStoreURL: URL? = nil) {
+         stagedStoreURL: URL? = nil,
+         inspectStaged: @escaping @Sendable (StagedTrashItem) -> StagedItemPresence = { CleanupService.stagedPresence(of: $0) }) {
+        stagedInventory = StagedPresenceInventory(inspect: inspectStaged)
         self.defaults = defaults
         self.stagedStoreURL = stagedStoreURL ?? (loadPersistedData ? StagedTrashStore.storeURL : nil)
         self.service = service
@@ -427,7 +430,7 @@ final class CleanupModel {
                 var warnings = [outcome.trackingWarning, outcome.stagedItems.isEmpty ? nil : saveStagedItems()].compactMap { $0 }
                 selectedIDs.subtract(ids)
                 let next = review.permanentHandoff(outcome: outcome, warnings: warnings)
-                    .flatMap { $0.matches(currentItems: stagedItems) ? $0 : nil }
+                    .flatMap { $0.matches(currentItems: stagedItems) && stagedInventory.recheck($0.items) ? $0 : nil }
                 if review.requestsPermanentReview && next == nil { warnings.append(AppStrings.permanentHandoffStopped) }
                 let report = CleanupRunReport(result: outcome.result, approved: review.candidates, warnings: warnings)
                 lastCleanupReport = report
@@ -459,7 +462,7 @@ final class CleanupModel {
     func deleteStagedPermanently(_ review: StagedTrashReview) -> Bool {
         guard !isWorking, stagedHistoryError == nil, presentedStagedReview?.id == review.id,
               let reviewedItems = review.approvedItems(currentItems: stagedItems),
-              canReadReceiptsBeforeMutation() else { return false }
+              canReadReceiptsBeforeMutation(), stagedInventory.recheck(reviewedItems) else { return false }
         invalidateDiscovery()
         presentedStagedReview = nil
         isWorking = true
@@ -492,13 +495,15 @@ final class CleanupModel {
     }
 
     func presentRestore(_ item: StagedTrashItem) {
-        guard !isWorking, !isPresentingPrompt, stagedHistoryError == nil, item.originalPath != nil, stagedItems.contains(item) else { return }
+        guard canOpenStagedActions, item.originalPath != nil, stagedItems.filter({ $0.id == item.id }) == [item],
+              stagedInventory.recheck([item]) else { return }
         restoringItem = item
     }
 
     func restoreReviewedItem(_ item: StagedTrashItem) -> Bool {
         guard !isWorking, stagedHistoryError == nil, restoringItem == item,
-              stagedItems.filter({ $0.id == item.id }) == [item], canReadReceiptsBeforeMutation() else { return false }
+              stagedItems.filter({ $0.id == item.id }) == [item], canReadReceiptsBeforeMutation(),
+              stagedInventory.recheck([item]) else { return false }
         invalidateDiscovery()
         restoringItem = nil
         isWorking = true

@@ -30,7 +30,7 @@ struct ContextualCleanupTests {
                 "candidate_bytes": 28, "actionable_bytes": 21, "bytes_by_risk": [:], "candidates": rows
             ]))
             model = CleanupModel(defaults: defaults, service: service, loadPersistedData: false, startMonitoring: false,
-                                 storage: MenuBarStorage(capacityReader: { (100, 1000) }))
+                                 storage: MenuBarStorage(capacityReader: { (100, 1000) }), inspectStaged: { _ in .present })
             model.scan()
             await model.scanTask?.value
         }

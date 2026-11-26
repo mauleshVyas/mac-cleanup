@@ -15,6 +15,7 @@ struct StagedActionTests {
         try await withModel { model, spy in
             let a = receipt("a"), b = receipt("b"), c = receipt("c")
             model.stagedItems = [c, b, a]
+            await model.stagedInventory.refresh(model.stagedItems)
             model.selectedStagedIDs = [a.id, b.id]
             let targets = model.stagedActionItems(for: clickedIsSelected ? a : c,
                                                    selectedItems: model.selectedStagedActionItems)
@@ -46,6 +47,7 @@ struct StagedActionTests {
             model.presentStagedDeletion(for: [a])
             #expect(model.presentedStagedReview == nil)
             model.stagedItems = [a, b]
+            await model.stagedInventory.refresh(model.stagedItems)
             let snapshot = model.selectedStagedActionItems
             model.stagedItems = [a, receipt("b", inode: 42)]
             model.presentStagedDeletion(for: snapshot)
@@ -58,6 +60,7 @@ struct StagedActionTests {
         try await withModel { model, spy in
             let a = receipt("a"), b = receipt("b"), c = receipt("c")
             model.stagedItems = [a, b, c]
+            await model.stagedInventory.refresh(model.stagedItems)
             model.selectedStagedIDs = [a.id, b.id]
             let targets = model.stagedActionItems(for: b, selectedItems: model.selectedStagedActionItems)
             model.presentStagedDeletion(for: targets)
@@ -139,7 +142,25 @@ struct StagedActionTests {
         }
     }
 
+    @Test func onlyVerifiedItemsCountAndAnInvalidGroupNeverBecomesASmallerReview() async throws {
+        try await withModel(inspect: { $0.candidateID == "a" ? .present : ($0.candidateID == "b" ? .missing : .unverified) }) { model, spy in
+            let a = receipt("a"), b = receipt("b"), c = receipt("c")
+            model.stagedItems = [a, b, c]
+            await model.stagedInventory.refresh(model.stagedItems)
+            #expect(model.stagedInventory.states == [a: .present, b: .missing, c: .unverified])
+            #expect(model.bytes(for: .staged) == a.logicalBytes)
+            model.selectedStagedIDs = [a.id, b.id]
+            #expect(model.selectedStagedActionItems.isEmpty)
+            model.presentStagedDeletion(for: [a, b])
+            model.presentRestore(c)
+            #expect(model.presentedStagedReview == nil && model.restoringItem == nil)
+            #expect(model.stagedItems == [a, b, c])
+            #expect(await spy.deleted.isEmpty)
+        }
+    }
+
     private func withModel(ledger: URL? = nil,
+                           inspect: @escaping @Sendable (StagedTrashItem) -> StagedItemPresence = { _ in .present },
                            _ run: (CleanupModel, StagedActionSpy) async throws -> Void) async throws {
         let suite = "mac-cleanup-staged-action-tests-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -147,7 +168,7 @@ struct StagedActionTests {
         let spy = StagedActionSpy()
         let model = CleanupModel(defaults: defaults, service: spy, loadPersistedData: false,
                                  startMonitoring: false, storage: MenuBarStorage(capacityReader: { (10, 100) }),
-                                 stagedStoreURL: ledger)
+                                 stagedStoreURL: ledger, inspectStaged: inspect)
         try await run(model, spy)
     }
 

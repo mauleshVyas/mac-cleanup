@@ -5,6 +5,14 @@
 
 import Foundation
 
+/// A read-only observation of a receipt's recorded Trash location, not approval for an action.
+public enum StagedItemPresence: Sendable, Equatable {
+    case present
+    /// The recorded name is absent from a verified Trash directory; the item's fate is unknown.
+    case missing
+    case unverified
+}
+
 public struct StagedTrashItem: Codable, Identifiable, Hashable, Sendable {
     public var id: String { path }
     public let candidateID: String

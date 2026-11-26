@@ -22,7 +22,22 @@ enum CleanupReportPreview {
                                  loadPersistedData: false, startMonitoring: false,
                                  storage: MenuBarStorage(capacityReader: {
                                      mode == "growth" ? (nil, nil) : (20 * 1024 * 1024 * 1024, 100 * 1024 * 1024 * 1024)
-                                 }))
+                                 }), inspectStaged: { item in
+                                     guard mode == "staged-presence" else { return .present }
+                                     return item.candidateID == "gone" ? .missing : (item.candidateID == "unknown" ? .unverified : .present)
+                                 })
+        if mode == "staged-presence" {
+            model.stagedItems = [
+                ("ok", AppStrings.cleanupPreviewCache), ("gone", AppStrings.cleanupPreviewLog),
+                ("unknown", AppStrings.cleanupPreviewPending)
+            ].map { id, label in
+                StagedTrashItem(candidateID: id, label: label, path: "/fixture/Trash/" + id,
+                                logicalBytes: 3 * 1_073_741_824, device: 1, inode: 1, owner: 1,
+                                modifiedNanoseconds: 1, stagedAt: .distantPast, originalPath: "/fixture/source/" + id)
+            }
+            model.destination = .staged
+            return model
+        }
         if budget {
             model.preferences.projectPolicies[BudgetReviewFixture.id] = ProjectRetentionPolicy(maximumBytes: UInt64(BudgetReviewFixture.maximum))
             return model

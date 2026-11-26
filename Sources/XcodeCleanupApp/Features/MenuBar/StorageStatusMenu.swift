@@ -190,7 +190,7 @@ private struct PopoverFooter: View {
                         Button(model.isSchedulePaused ? AppStrings.scheduleResume : AppStrings.schedulePause,
                                action: model.toggleSchedulePause)
                     }
-                    Button(model.stagedHistoryError == nil ? AppStrings.menuStagedItems(model.stagedItems.count) : AppStrings.staged) {
+                    Button(model.verifiedStagedCount.map(AppStrings.menuStagedItems) ?? AppStrings.staged) {
                         model.destination = .staged
                         openApp()
                     }

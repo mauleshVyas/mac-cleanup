@@ -355,6 +355,51 @@ public struct CleanupService: Sendable {
         isSafeTrashPath(path, root: userTrashURL)
     }
 
+    /// Checks only this receipt's direct child in the current user's Trash. Does not enumerate
+    /// Trash, resolve symlinks, or modify anything. A later action must run its own validation.
+    public static func stagedPresence(of item: StagedTrashItem) -> StagedItemPresence {
+        stagedPresence(of: item, trashRoot: userTrashURL)
+    }
+
+    static func stagedPresence(
+        of item: StagedTrashItem, trashRoot: URL, beforeRootRecheck: () throws -> Void = {}
+    ) -> StagedItemPresence {
+        let root = trashRoot.path
+        let prefix = (root + "/").utf8
+        guard item.owner == getuid(), let modified = item.modifiedNanoseconds,
+              item.inode != 0, item.path.utf8.starts(with: prefix) else { return .unverified }
+        // POSIX separators are bytes, including when a combining mark follows a slash.
+        // The directory walker's String components must each be a single POSIX name as well.
+        guard !root.split(separator: "/").contains(where: { $0.utf8.contains(0x2F) }) else { return .unverified }
+        let leaf = item.path.utf8.dropFirst(prefix.count)
+        guard !leaf.isEmpty, !leaf.contains(0), !leaf.contains(0x2F) else { return .unverified }
+        let name = String(decoding: leaf, as: UTF8.self)
+        guard name != ".", name != "..",
+              let directory = try? RestoreDirectory(path: root, error: .unsafeTrash(root)),
+              directory.identity.st_uid == getuid() else { return .unverified }
+
+        var info = stat()
+        let presence: StagedItemPresence
+        if fstatat(directory.descriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0 {
+            let kind = info.st_mode & S_IFMT
+            guard kind == S_IFREG || kind == S_IFDIR,
+                  item.device == info.st_dev, item.inode == info.st_ino, item.owner == info.st_uid,
+                  modified / 1_000_000_000 == info.st_mtimespec.tv_sec,
+                  modified % 1_000_000_000 == info.st_mtimespec.tv_nsec else { return .unverified }
+            presence = .present
+        } else {
+            guard errno == ENOENT else { return .unverified }
+            presence = .missing
+        }
+        do {
+            try beforeRootRecheck()
+            try directory.validateStillReachable()
+            return presence
+        } catch {
+            return .unverified
+        }
+    }
+
     private static var userTrashURL: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash", isDirectory: true)
     }

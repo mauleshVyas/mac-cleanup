@@ -246,6 +246,107 @@ struct TrashRestoreTests {
     }
 }
 
+struct StagedPresenceTests {
+    @Test
+    func presentAndAbsentAtRecordedNameAreReadOnlyObservations() throws {
+        let fixture = try RestoreFixture()
+        defer { fixture.remove() }
+        let item = try fixture.receipt("selected")
+        #expect(CleanupService.stagedPresence(of: item, trashRoot: fixture.trash) == .present)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: item.path)) == Data([1, 2, 3]))
+        let elsewhere = fixture.destination.appendingPathComponent("name chosen in Finder")
+        try FileManager.default.moveItem(atPath: item.path, toPath: elsewhere.path)
+        #expect(CleanupService.stagedPresence(of: item, trashRoot: fixture.trash) == .missing)
+        #expect(try Data(contentsOf: elsewhere) == Data([1, 2, 3]))
+    }
+
+    @Test
+    func verifiedDirectoryIsPresentWithoutExaminingContents() throws {
+        let fixture = try RestoreFixture()
+        defer { fixture.remove() }
+        let folder = fixture.trash.appendingPathComponent("folder")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let item = try fixture.receiptForExisting("folder")
+        #expect(CleanupService.stagedPresence(of: item, trashRoot: fixture.trash) == .present)
+    }
+
+    @Test
+    func sameNameReplacementAndModifiedItemAreNotCounted() throws {
+        let fixture = try RestoreFixture()
+        defer { fixture.remove() }
+        let item = try fixture.receipt("selected")
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: item.path)
+        #expect(CleanupService.stagedPresence(of: item, trashRoot: fixture.trash) == .unverified)
+        let updated = try fixture.receiptForExisting("selected")
+        try FileManager.default.moveItem(atPath: item.path, toPath: fixture.destination.appendingPathComponent("original").path)
+        try Data([9]).write(to: URL(fileURLWithPath: item.path))
+        #expect(CleanupService.stagedPresence(of: updated, trashRoot: fixture.trash) == .unverified)
+    }
+
+    @Test(arguments: ["owner", "modifiedNanoseconds"])
+    func incompleteReceiptsAreNeverReportedAsVerified(missingField: String) throws {
+        let fixture = try RestoreFixture()
+        defer { fixture.remove() }
+        let receipt = try fixture.receipt("selected")
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(receipt)) as? [String: Any])
+        json.removeValue(forKey: missingField)
+        let incomplete = try JSONDecoder().decode(StagedTrashItem.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(CleanupService.stagedPresence(of: incomplete, trashRoot: fixture.trash) == .unverified)
+        try FileManager.default.removeItem(atPath: receipt.path)
+        #expect(CleanupService.stagedPresence(of: incomplete, trashRoot: fixture.trash) == .unverified)
+    }
+
+    @Test(arguments: ["/sub/child", "/../outside", "/sub/\u{0301}child", "/.", "/", "/null\0suffix"])
+    func unsafeReceiptPathsAreNotLookedUp(suffix: String) throws {
+        let fixture = try RestoreFixture()
+        defer { fixture.remove() }
+        let item = try fixture.receipt("selected")
+        let unsafe = StagedTrashItem(candidateID: item.candidateID, label: item.label, path: fixture.trash.path + suffix,
+                                     logicalBytes: item.logicalBytes, device: item.device, inode: item.inode,
+                                     owner: item.owner, modifiedNanoseconds: item.modifiedNanoseconds, stagedAt: item.stagedAt)
+        #expect(CleanupService.stagedPresence(of: unsafe, trashRoot: fixture.trash) == .unverified)
+    }
+
+    @Test
+    func danglingLeafAndRedirectedOrMissingTrashAreNotAbsence() throws {
+        let fixture = try RestoreFixture()
+        defer { fixture.remove() }
+        let link = fixture.trash.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: fixture.destination.appendingPathComponent("absent"))
+        let item = try fixture.receiptForExisting("link")
+        #expect(CleanupService.stagedPresence(of: item, trashRoot: fixture.trash) == .unverified)
+        let renamed = fixture.root.appendingPathComponent("real-directory")
+        try FileManager.default.moveItem(at: fixture.trash, to: renamed)
+        #expect(CleanupService.stagedPresence(of: item, trashRoot: fixture.trash) == .unverified)
+        try FileManager.default.createSymbolicLink(at: fixture.trash, withDestinationURL: renamed)
+        #expect(CleanupService.stagedPresence(of: item, trashRoot: fixture.trash) == .unverified)
+    }
+
+    @Test(.enabled(if: geteuid() != 0))
+    func unreadableTrashDoesNotImplyAnAbsentItem() throws {
+        let fixture = try RestoreFixture()
+        defer { fixture.remove() }
+        let item = try fixture.receipt("selected")
+        try FileManager.default.removeItem(atPath: item.path)
+        try #require(chmod(fixture.trash.path, 0) == 0)
+        defer { _ = chmod(fixture.trash.path, 0o700) }
+        #expect(CleanupService.stagedPresence(of: item, trashRoot: fixture.trash) == .unverified)
+    }
+
+    @Test(arguments: [true, false])
+    func aRootReplacedDuringTheInspectionInvalidatesEitherResult(leafExists: Bool) throws {
+        let fixture = try RestoreFixture()
+        defer { fixture.remove() }
+        let item = try fixture.receipt("selected")
+        if !leafExists { try FileManager.default.removeItem(atPath: item.path) }
+        let observation = CleanupService.stagedPresence(of: item, trashRoot: fixture.trash) {
+            try FileManager.default.moveItem(at: fixture.trash, to: fixture.root.appendingPathComponent("displaced"))
+            try FileManager.default.createDirectory(at: fixture.trash, withIntermediateDirectories: false)
+        }
+        #expect(observation == .unverified)
+    }
+}
+
 private struct RestoreFixture: Sendable {
     let root: URL
     let trash: URL
