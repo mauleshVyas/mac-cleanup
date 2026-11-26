@@ -4,6 +4,14 @@ import Testing
 @testable import XcodeCleanupCore
 
 struct AuditModelsTests {
+    @Test(arguments: [
+        (nil, 100, nil), (20, nil, nil), (0, 0, nil), (101, 100, nil),
+        (0, 100, 100), (100, 100, 0), (20, 100, 80), (.max - 1, .max, 1)
+    ] as [(UInt64?, UInt64?, UInt64?)])
+    func usedCapacityIsUnknownWithoutAValidPair(free: UInt64?, total: UInt64?, used: UInt64?) {
+        #expect(VolumeCapacity.usedBytes(free: free, total: total) == used)
+    }
+
     @Test func unreadableReceiptsAreNotAnEmptyTrashHistory() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let damaged = Data("{".utf8)

@@ -80,8 +80,8 @@ private struct PopoverCapacity: View {
             if let total = storage.totalBytes, total > 0 {
                 Text(AppStrings.menuTotalSpace(StorageFormat.bytes(total)))
                     .font(.callout).foregroundStyle(.secondary)
-                if let free = storage.freeBytes, free <= total {
-                    ProgressView(value: Double(total - free), total: Double(total))
+                if let used = VolumeCapacity.usedBytes(free: storage.freeBytes, total: total) {
+                    ProgressView(value: Double(used), total: Double(total))
                         .progressViewStyle(.linear)
                         .accessibilityHidden(true)
                 }

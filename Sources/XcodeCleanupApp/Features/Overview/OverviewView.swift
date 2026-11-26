@@ -161,39 +161,44 @@ private struct StorageRing: View {
     let freeBytes: UInt64?
     let totalBytes: UInt64?
 
-    private var usedFraction: Double {
-        guard let totalBytes, let freeBytes, totalBytes > 0 else { return 0 }
-        return min(1, max(0, 1 - Double(freeBytes) / Double(totalBytes)))
+    private var usedFraction: Double? {
+        guard let totalBytes, let used = VolumeCapacity.usedBytes(free: freeBytes, total: totalBytes) else { return nil }
+        return Double(used) / Double(totalBytes)
     }
 
     var body: some View {
         ZStack {
-            Circle()
-                .stroke(.quaternary, lineWidth: 15)
-            Circle()
-                .trim(from: 0, to: usedFraction)
-                .stroke(
-                    AngularGradient(
-                        colors: [.cyan, .blue, .indigo],
-                        center: .center,
-                        startAngle: .degrees(-90),
-                        endAngle: .degrees(270)
-                    ),
-                    style: StrokeStyle(lineWidth: 15, lineCap: .round)
-                )
-                .rotationEffect(.degrees(-90))
+            if let usedFraction {
+                Circle()
+                    .stroke(.quaternary, lineWidth: 15)
+                Circle()
+                    .trim(from: 0, to: usedFraction)
+                    .stroke(
+                        AngularGradient(
+                            colors: [.cyan, .blue, .indigo],
+                            center: .center,
+                            startAngle: .degrees(-90),
+                            endAngle: .degrees(270)
+                        ),
+                        style: StrokeStyle(lineWidth: 15, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+            }
             VStack(spacing: 3) {
-                Text(freeBytes.map(StorageFormat.bytes) ?? AppStrings.menuStorageUnavailable)
-                    .font(.title2.monospacedDigit().bold())
-                Text(AppStrings.freeSpace)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if let freeBytes {
+                    Text(StorageFormat.preciseBytes(freeBytes)).font(.title2.monospacedDigit().bold())
+                    Text(AppStrings.freeSpace).font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Image(systemName: "internaldrive").font(.title)
+                    Text(AppStrings.menuStorageUnavailable)
+                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
             }
         }
         .frame(width: 148, height: 148)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(AppStrings.storage)
-        .accessibilityValue(freeBytes.map { AppStrings.menuFreeSpace(StorageFormat.bytes($0)) } ?? AppStrings.menuStorageUnavailable)
+        .accessibilityValue(freeBytes.map { AppStrings.menuFreeSpace(StorageFormat.preciseBytes($0)) } ?? AppStrings.menuStorageUnavailable)
     }
 }
 
