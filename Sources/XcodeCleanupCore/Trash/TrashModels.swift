@@ -84,7 +84,8 @@ public struct StagedTrashReview: Identifiable, Sendable {
 public struct PermanentDeleteResult: Sendable {
     public let deletedPaths: [String]
     public let missingPaths: [String]
-    public let logicalBytes: UInt64
+    /// Total recorded sizes of confirmed deletions, not space freed. Nil if unrepresentable.
+    public let logicalBytes: UInt64?
     public let freeBytesBefore: UInt64?
     public let freeBytesAfter: UInt64?
     public let failure: String?

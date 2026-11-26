@@ -272,6 +272,19 @@ struct AuditModelsTests {
     }
 
     @Test
+    func oversizedReceiptDoesNotInterruptConfirmedDeletions() async throws {
+        let root = try makeFixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try stagedFixture("large", root: root, logicalBytes: .max)
+        let second = try stagedFixture("small", root: root)
+        let result = try await CleanupService().permanentlyDelete([first, second], trashRoot: root) { path in
+            try FileManager.default.removeItem(atPath: path)
+        }
+        #expect(result.deletedPaths == [first.path, second.path])
+        #expect(result.logicalBytes == nil && result.failure == nil)
+    }
+
+    @Test
     func permanentDeletionRejectsRedirectedRootAndChangedStagedItem() async throws {
         let root = try makeFixtureDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -298,13 +311,13 @@ struct AuditModelsTests {
         return url
     }
 
-    private func stagedFixture(_ name: String, root: URL) throws -> StagedTrashItem {
+    private func stagedFixture(_ name: String, root: URL, logicalBytes: UInt64 = 1) throws -> StagedTrashItem {
         let url = root.appendingPathComponent(name)
         try Data([1]).write(to: url)
         var info = stat()
         try #require(lstat(url.path, &info) == 0)
         return StagedTrashItem(
-            candidateID: name, label: name, path: url.path, logicalBytes: 1,
+            candidateID: name, label: name, path: url.path, logicalBytes: logicalBytes,
             device: UInt64(info.st_dev), inode: info.st_ino, owner: info.st_uid,
             modifiedNanoseconds: UInt64(info.st_mtimespec.tv_sec) * 1_000_000_000
                 + UInt64(info.st_mtimespec.tv_nsec),

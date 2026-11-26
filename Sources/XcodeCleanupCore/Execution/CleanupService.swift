@@ -295,7 +295,7 @@ public struct CleanupService: Sendable {
             let before = VolumeCapacity.read(at: trashRoot).free
             var deletedPaths: [String] = []
             var missingPaths: [String] = []
-            var logicalBytes: UInt64 = 0
+            var logicalBytes: UInt64? = 0
             var existingItems: [StagedTrashItem] = []
             var failure: String?
 
@@ -330,7 +330,10 @@ public struct CleanupService: Sendable {
                     }
                     try remove(item.path)
                     deletedPaths.append(item.path)
-                    logicalBytes += item.logicalBytes
+                    if let total = logicalBytes {
+                        let sum = total.addingReportingOverflow(item.logicalBytes)
+                        logicalBytes = sum.overflow ? nil : sum.partialValue
+                    }
                 } catch {
                     failure = "\(item.path): \(error.localizedDescription)"
                     break
