@@ -5,6 +5,7 @@
 //  Created by Maulesh Vyas on 17/11/2026.
 //
 import SwiftUI
+import XcodeCleanupCore
 
 struct CleanupRunReportView: View {
     let report: CleanupRunReport
@@ -20,13 +21,16 @@ struct CleanupRunReportView: View {
                 }
                 #endif
                 Text(report.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text(report.summary).font(.subheadline)
-                if let message = report.noMovesMessage { Text(message) }
+                if report.noMovesMessage == nil || !report.skipped.isEmpty || !report.unfinished.isEmpty || !report.absent.isEmpty {
+                    Text(report.summary).font(.subheadline)
+                }
+                if let message = report.noMovesMessage { Text(message).font(.subheadline) }
             }
             .padding(20)
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    measurements
                     if !report.problems.isEmpty {
                         Text(AppStrings.cleanupWarningsSection).font(.headline).accessibilityAddTraits(.isHeader)
                         Text(report.problems.joined(separator: "\n\n")).textSelection(.enabled)
@@ -34,9 +38,9 @@ struct CleanupRunReportView: View {
                     rows(report.skipped, title: AppStrings.cleanupSkippedSection)
                     if !report.skipped.isEmpty { Text(AppStrings.cleanupSkippedNextSteps).foregroundStyle(.secondary) }
                     rows(report.unfinished, title: AppStrings.cleanupUnfinishedSection)
+                    rows(report.absent, title: AppStrings.cleanupAbsentSection)
                     rows(report.moved, title: AppStrings.cleanupMovedSection)
                     rows(report.deleted, title: AppStrings.cleanupDeletedSection)
-                    if !report.moved.isEmpty { Text(AppStrings.reviewTrashMessage).foregroundStyle(.secondary) }
                     Text(AppStrings.cleanupRescanFirst).font(.callout)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -60,6 +64,37 @@ struct CleanupRunReportView: View {
         }
         .frame(width: 680)
         .onExitCommand { dismiss() }
+    }
+
+    private var measurements: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 12) {
+                if !report.moved.isEmpty {
+                    metric(title: AppStrings.cleanupMovedSection, symbol: "trash",
+                           value: report.movedBytesAtScan.map { AppStrings.receiptScanSize(StorageFormat.preciseBytes($0)) } ?? AppStrings.receiptUnmeasured,
+                           detail: AppStrings.receiptTrashNote)
+                    Divider()
+                }
+                metric(title: AppStrings.receiptFreeChange, symbol: "internaldrive",
+                       value: AppStrings.freeSpaceChange(before: report.freeBefore, after: report.freeAfter),
+                       detail: AppStrings.receiptReadings(before: report.freeBefore.map(StorageFormat.preciseBytes) ?? AppStrings.receiptUnmeasured,
+                                                         after: report.freeAfter.map(StorageFormat.preciseBytes) ?? AppStrings.receiptUnmeasured))
+                Text(AppStrings.receiptObserved).font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(6)
+        }
+    }
+
+    private func metric(title: String, symbol: String, value: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent {
+                Text(value).monospacedDigit().fontWeight(.semibold).foregroundStyle(.primary)
+            } label: {
+                Label(title, systemImage: symbol)
+            }
+            Text(detail).font(.callout).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private func rows(_ rows: [CleanupRunReport.Row], title: String) -> some View {

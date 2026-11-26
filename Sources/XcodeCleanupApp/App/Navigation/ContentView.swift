@@ -58,7 +58,7 @@ struct ContentView: View {
         .sheet(item: $model.restoringItem) { item in
             RestoreReviewSheet(model: model, item: item)
         }
-        .sheet(item: $model.presentedCleanupReport) { report in
+        .sheet(item: $model.presentedCleanupReport, onDismiss: model.cleanupReceiptDidDismiss) { report in
             CleanupRunReportView(report: report, model: model)
         }
         .alert(AppStrings.cleanupError, isPresented: $model.isShowingError) {

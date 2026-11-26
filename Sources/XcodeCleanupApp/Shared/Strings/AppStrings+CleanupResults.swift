@@ -16,6 +16,13 @@ extension AppStrings {
     static let cleanupDeletedSection = "Permanently deleted"
     static let cleanupSkippedSection = "Skipped — left in place"
     static let cleanupUnfinishedSection = "Not completed"
+    static let cleanupAbsentSection = "Already absent — not deleted by this cleanup"
+    static let receiptFreeChange = "Available space change"
+    static let receiptObserved = "These readings are for the whole volume. Other apps and macOS can change available space during cleanup."
+    static let receiptUnmeasured = "Not measured"
+    static let receiptTrashNote = "Items in Trash still use disk space."
+    static func receiptScanSize(_ size: String) -> String { "\(size) at last scan" }
+    static func receiptReadings(before: String, after: String) -> String { "Before: \(before)  ·  After: \(after)" }
     static let cleanupWarningsSection = "What needs attention"
     static let cleanupSkippedNextSteps = "Close the owning app normally or wait for its work to finish, then rescan. Simulator services can keep logs open even after the Simulator window closes. Do not force-quit services just to clean logs. Skipped items are never retried automatically."
     static let cleanupNothingMoved = "No items were moved or deleted."
@@ -35,7 +42,10 @@ extension AppStrings {
     static let cleanupPreviewFailure = "The next item changed identity. Remaining items were not moved."
     #endif
 
-    static func cleanupResultCounts(moved: Int, deleted: Int, skipped: Int, unfinished: Int) -> String {
-        "Moved to Trash: \(moved) · Deleted: \(deleted) · Skipped: \(skipped) · Not completed: \(unfinished)"
+    static func cleanupResultCounts(moved: Int, deleted: Int, skipped: Int, unfinished: Int, absent: Int = 0) -> String {
+        let parts = [("Moved to Trash", moved), ("Permanently deleted", deleted), ("Skipped", skipped),
+                     ("Not completed", unfinished), ("Already absent", absent)]
+            .filter { $0.1 > 0 }.map { "\($0.0): \($0.1)" }
+        return parts.isEmpty ? cleanupNoConfirmedMoves : parts.joined(separator: " · ")
     }
 }

@@ -22,6 +22,7 @@ final class CleanupModel {
     var presentedReview: CleanupReview?
     var presentedCleanupReport: CleanupRunReport?
     var lastCleanupReport: CleanupRunReport?
+    private var rescanOnReceiptDismissal = false
     var lastOutcomeMessage: String?
     let storage: MenuBarStorage
     var preferences: CleanupPreferences {
@@ -466,19 +467,23 @@ final class CleanupModel {
         lastOutcomeMessage = nil
         lastCleanupReport = nil
         statusMessage = AppStrings.deletingStaged
-        Task {
+        cleanupTask = Task { [self] in
+            defer { cleanupTask = nil }
             do {
                 let result = try await service.permanentlyDelete(reviewedItems)
                 let gone = Set(result.deletedPaths + result.missingPaths)
                 stagedItems.removeAll { gone.contains($0.path) }
                 selectedStagedIDs.subtract(gone)
-                let problems = [result.failure, saveStagedItems()].compactMap { $0 }
-                let summary = AppStrings.permanentOutcome(
-                    deleted: result.deletedPaths.count,
-                    missing: result.missingPaths.count,
-                    recovered: AppStrings.freeSpaceChange(before: result.freeBytesBefore, after: result.freeBytesAfter)
-                )
-                finishCleanup(summary: summary, problems: problems)
+                let report = CleanupRunReport(deletion: result, reviewed: reviewedItems,
+                                              warnings: [saveStagedItems()].compactMap { $0 })
+                lastCleanupReport = report
+                lastOutcomeMessage = report.summary
+                statusMessage = report.title
+                isWorking = false
+                storage.refresh()
+                // Keep the post-deletion refresh, without replacing the receipt or competing for its sheet.
+                rescanOnReceiptDismissal = report.problems.isEmpty && report.unfinished.isEmpty
+                presentedCleanupReport = report
             } catch {
                 finishCleanup(summary: nil, problems: [error.localizedDescription])
             }
@@ -574,7 +579,14 @@ final class CleanupModel {
 
     func rescanAfterCleanupReport() {
         guard !isWorking, presentedCleanupReport != nil else { return }
+        rescanOnReceiptDismissal = false
         presentedCleanupReport = nil
+        scan()
+    }
+
+    func cleanupReceiptDidDismiss() {
+        guard rescanOnReceiptDismissal else { return }
+        rescanOnReceiptDismissal = false
         scan()
     }
 

@@ -1,6 +1,6 @@
 //  Mac Cleanup — fixture-only native accessibility smoke test.
 //  Created by Maulesh Vyas on 25/11/2026.
-//  Requires an already running isolated DEBUG budget-alert or growth fixture, never the installed app.
+//  Requires an already running isolated DEBUG fixture, never the installed app.
 import AppKit
 import ApplicationServices
 
@@ -96,6 +96,29 @@ func run() throws {
     }
     if CommandLine.arguments.contains("--dump") {
         for e in windows() { print(string(e, kAXRoleAttribute), label(e)) }
+        return
+    }
+    let trashReceipt = CommandLine.arguments.contains("--receipt-trash")
+    if trashReceipt || CommandLine.arguments.contains("--receipt-deleted") {
+        let sheet = try get("AXSheet", "")
+        let contents = flatten([sheet])
+        let strings = contents.map(label).joined(separator: "\n")
+        let facts = trashReceipt
+            ? ["Moved to Trash: 1", "3 GB at last scan", "Items in Trash still use disk space.", "Unchanged", "Before: 20 GB", "After: 20 GB"]
+            : ["Permanently deleted: 1", "Already absent: 1", "Already absent — not deleted by this cleanup", "Unavailable", "Before: Not measured", "After: 21 GB"]
+        for fact in facts + ["Available space change", "Other apps and macOS"] {
+            try expect(strings.contains(fact), "Receipt did not expose: " + fact)
+        }
+        let buttons = contents.filter { string($0, kAXRoleAttribute) == "AXButton" }
+        let permitted = ["Done", "Rescan Before Cleanup"] + (trashReceipt ? ["View Staged Items"] : [])
+        let names = buttons.map { label($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+        try expect(Set(names) == Set(permitted), "Unexpected receipt actions: " + names.joined(separator: ", "))
+        guard let done = buttons.first(where: { label($0).trimmingCharacters(in: .whitespacesAndNewlines) == "Done" }) else {
+            throw CheckFailure("Missing Done")
+        }
+        try press(done)
+        _ = try until({ find("AXSheet", "") == nil ? root : nil }, "Done did not dismiss the receipt")
+        print("PASS: verified receipt values, read-only actions and dismissal")
         return
     }
     if CommandLine.arguments.contains("--growth") {

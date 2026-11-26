@@ -59,7 +59,7 @@ enum CleanupReportPreview {
         ].map { id, label in
             try JSONDecoder().decode(CleanupCandidate.self, from: JSONSerialization.data(withJSONObject: [
                 "id": id, "label": label, "category": "fixture", "path": "/private/tmp/mac-cleanup-preview/" + id,
-                "bytes": 0, "risk": "preserve", "action": "report-only", "reason": AppStrings.cleanupPreviewLabel,
+                "bytes": id == "cache" ? 3 * 1_073_741_824 : 0, "risk": "preserve", "action": "report-only", "reason": AppStrings.cleanupPreviewLabel,
                 "evidence": [], "regeneration_cost": AppStrings.cleanupPreviewLabel,
             ]))
         }
@@ -74,9 +74,28 @@ enum CleanupReportPreview {
             value["results"] = [["id": "cache", "result": "moved-to-trash", "path": "/private/tmp/mac-cleanup-preview/Trash/cache"]]
         }
         if mode == "stopped" { value["failure"] = AppStrings.cleanupPreviewFailure }
-        let result = try JSONDecoder().decode(ApplyResult.self, from: JSONSerialization.data(withJSONObject: value))
-        let approved = candidates.filter { mode == "stopped" || $0.id == "busy" || mode != "busy" && $0.id == "cache" }
-        let report = CleanupRunReport(result: result, approved: approved, warnings: [])
+        let report: CleanupRunReport
+        if mode == "receipt-deleted" {
+            let reviewed = candidates.prefix(2).map {
+                StagedTrashItem(candidateID: $0.id, label: $0.label, path: "/fixture/Trash/" + $0.id,
+                                logicalBytes: $0.bytes, device: 1, inode: 1, owner: nil,
+                                modifiedNanoseconds: nil, stagedAt: .distantPast)
+            }
+            report = CleanupRunReport(deletion: .init(deletedPaths: [reviewed[0].path], missingPaths: [reviewed[1].path],
+                                                       logicalBytes: reviewed[0].logicalBytes, freeBytesBefore: nil,
+                                                       freeBytesAfter: 21 * 1_073_741_824, failure: nil),
+                                      reviewed: reviewed, warnings: [])
+        } else {
+            var approved = candidates.filter { mode == "stopped" || $0.id == "busy" || mode != "busy" && $0.id == "cache" }
+            if mode == "receipt-trash" {
+                value["skipped"] = []
+                value["free_bytes_before"] = 20 * 1_073_741_824
+                value["free_bytes_after"] = 20 * 1_073_741_824
+                approved = candidates.filter { $0.id == "cache" }
+            }
+            let result = try JSONDecoder().decode(ApplyResult.self, from: JSONSerialization.data(withJSONObject: value))
+            report = CleanupRunReport(result: result, approved: approved, warnings: [])
+        }
         model.lastCleanupReport = report
         model.lastOutcomeMessage = report.summary
         model.presentedCleanupReport = report

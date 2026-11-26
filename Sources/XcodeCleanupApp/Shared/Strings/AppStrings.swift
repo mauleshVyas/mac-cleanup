@@ -153,11 +153,6 @@ enum AppStrings {
         return moved == 0 ? deletedText : "\(movedText) \(deletedText)"
     }
 
-    static func permanentOutcome(deleted: Int, missing: Int, recovered: String) -> String {
-        let outcome = "Permanently deleted: \(resultsCount(deleted)). Observed free-space change: \(recovered). Other disk activity can affect this reading."
-        return missing == 0 ? outcome : "\(outcome) Already absent: \(resultsCount(missing))."
-    }
-
     static func stagedSaveFailed(_ error: String) -> String {
         "Trash history couldn’t be saved. Check Finder or the audit folder before retrying. \(error)"
     }

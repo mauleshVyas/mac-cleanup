@@ -76,9 +76,10 @@ extension AppStrings {
     static func restored(_ path: String) -> String { "Restored to \(path). No files were overwritten." }
     static func selectStagedLabel(_ label: String) -> String { "Select \(label) for permanent deletion" }
     static func restoreLabel(_ label: String) -> String { "Restore \(label)" }
-    static let unavailableChange = "unavailable"
+    static let unavailableChange = "Unavailable"
     static func freeSpaceChange(before: UInt64?, after: UInt64?) -> String {
         guard let before, let after else { return unavailableChange }
-        return after >= before ? "+\(StorageFormat.preciseBytes(after - before))" : "−\(StorageFormat.preciseBytes(before - after))"
+        if before == after { return unchangedSize }
+        return after > before ? "+\(StorageFormat.preciseBytes(after - before))" : "−\(StorageFormat.preciseBytes(before - after))"
     }
 }

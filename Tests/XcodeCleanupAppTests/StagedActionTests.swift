@@ -6,7 +6,7 @@
 import Foundation
 import Testing
 @testable import XcodeCleanupApp
-import XcodeCleanupCore
+@testable import XcodeCleanupCore
 
 @MainActor
 struct StagedActionTests {
@@ -72,6 +72,35 @@ struct StagedActionTests {
         }
     }
 
+    @Test(arguments: [true, false])
+    func permanentReceiptSeparatesMissingAndRefreshesOnlyAfterSuccessfulDismissal(partial: Bool) async throws {
+        try await withModel { model, spy in
+            let a = receipt("removed"), b = receipt("already-absent"), c = receipt("other")
+            let reviewed = partial ? [a, b, c] : [a, b]
+            model.stagedItems = [a, b, c]
+            model.selectedStagedIDs = Set(reviewed.map(\.id))
+            await spy.setResult(.init(deletedPaths: [a.path], missingPaths: [b.path], logicalBytes: 10,
+                                      freeBytesBefore: nil, freeBytesAfter: 0, failure: partial ? "Fixture stopped" : nil))
+            model.presentStagedDeletion(for: reviewed)
+            let review = try #require(model.presentedStagedReview)
+            try #require(model.deleteStagedPermanently(review))
+            await model.cleanupTask?.value
+            let report = try #require(model.presentedCleanupReport)
+            #expect(model.lastCleanupReport?.id == report.id && !model.isShowingError)
+            #expect(report.deleted.map(\.id) == [a.id] && report.absent.map(\.id) == [b.id])
+            #expect(report.unfinished.map(\.id) == (partial ? [c.id] : []))
+            #expect(model.stagedItems == [c] && model.scanTask == nil)
+            #expect(!model.deleteStagedPermanently(review))
+            model.presentedCleanupReport = nil
+            model.cleanupReceiptDidDismiss()
+            #expect((model.scanTask != nil) == !partial)
+            await model.scanTask?.value
+            model.cleanupReceiptDidDismiss()
+            #expect(model.scanTask == nil)
+            #expect(await spy.deleted == [reviewed])
+        }
+    }
+
     @Test func busyModalAndDamagedHistoryBlockReviewAndRestore() async throws {
         let ledger = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: ledger) }
@@ -134,6 +163,8 @@ struct StagedActionTests {
 private actor StagedActionSpy: CleanupOperations {
     enum NoOperation: Error { case fixtureOnly }
     private(set) var deleted: [[StagedTrashItem]] = []
+    private var result: PermanentDeleteResult?
+    func setResult(_ result: PermanentDeleteResult) { self.result = result }
     nonisolated let calls: AsyncStream<[StagedTrashItem]>
     private let recorder: AsyncStream<[StagedTrashItem]>.Continuation
 
@@ -144,6 +175,7 @@ private actor StagedActionSpy: CleanupOperations {
     func permanentlyDelete(_ items: [StagedTrashItem]) async throws -> PermanentDeleteResult {
         deleted.append(items)
         recorder.yield(items)
+        if let result { return result }
         throw NoOperation.fixtureOnly
     }
 
