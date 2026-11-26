@@ -44,11 +44,14 @@ struct ContentView: View {
                 }
                 .navigationTitle(model.destination.title)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if ![.staged, .journal, .projectBundles, .systemData].contains(model.destination) { CandidateSelectionBar(model: model) }
+                    if ![.staged, .journal, .projectBundles, .systemData, .applications].contains(model.destination) { CandidateSelectionBar(model: model) }
                 }
                 .toolbar { toolbar }
         }
         .frame(minWidth: 1_040, minHeight: 720)
+        .sheet(item: $model.presentedUninstall) { request in
+            ApplicationUninstallSheet(request: request, model: model)
+        }
         .sheet(item: $model.presentedReview) { review in
             CleanupReviewSheet(review: review, model: model)
         }

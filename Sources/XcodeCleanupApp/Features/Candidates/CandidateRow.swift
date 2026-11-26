@@ -15,6 +15,8 @@ struct CandidateRow: View {
     private var isWorking: Bool { model.isWorking || model.isPresentingPrompt || !model.isDiscoveryCurrent }
     private func reveal() { model.reveal(candidate) }
     private func guidance() { model.destination = .guidance }
+    private var applicationRow: Bool { model.destination == .applications && candidate.area == .applications }
+    private var canOfferUninstall: Bool { model.offersUninstall(candidate) }
 
     @State private var isExpanded = false
 
@@ -33,7 +35,7 @@ struct CandidateRow: View {
                         label: candidate.label, size: StorageFormat.bytes(candidate.bytes), risk: candidate.risk.displayName))
                     .accessibilityHint(AppStrings.selectCandidateHint)
                 } else {
-                    Image(systemName: "lock.fill").foregroundStyle(.secondary).accessibilityHidden(true)
+                    Image(systemName: canOfferUninstall ? "app" : "lock.fill").foregroundStyle(.secondary).accessibilityHidden(true)
                     rowLabel
                 }
 
@@ -44,6 +46,7 @@ struct CandidateRow: View {
                     .foregroundStyle(candidate.isActionable ? .primary : .secondary)
                     .frame(minWidth: 90, alignment: .trailing)
 
+                if canOfferUninstall { uninstallAction }
                 Menu(AppStrings.actionsMenu) { actions }
                     .fixedSize()
                     .accessibilityLabel(AppStrings.actionsFor(candidate.label))
@@ -69,7 +72,7 @@ struct CandidateRow: View {
                         DetailLine(title: AppStrings.path, value: path)
                     }
                     if let identifier = candidate.identifier {
-                        DetailLine(title: AppStrings.simulatorID, value: identifier)
+                        DetailLine(title: candidate.area == .applications ? AppStrings.appBundleID : AppStrings.simulatorID, value: identifier)
                     }
                     DetailLine(
                         title: AppStrings.regenerationCost,
@@ -91,7 +94,7 @@ struct CandidateRow: View {
                         Button(AppStrings.revealInFinder, action: reveal)
                             .controlSize(.small)
                     }
-                    if !candidate.isActionable {
+                    if !candidate.isActionable && !applicationRow {
                         Button(AppStrings.scanGuidance, action: guidance).controlSize(.small)
                     }
                 }
@@ -115,17 +118,25 @@ struct CandidateRow: View {
                 Text(candidate.label)
                     .font(.headline)
                     .lineLimit(1)
-                RiskBadge(risk: candidate.risk)
+                if !applicationRow { RiskBadge(risk: candidate.risk) }
             }
-            Text(candidate.reason)
+            Text(applicationRow && !canOfferUninstall ? AppStrings.appMoveUnavailable : candidate.reason)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .lineLimit(isExpanded ? nil : 2)
         }
     }
 
+    private var uninstallAction: some View {
+        Button(AppStrings.appUninstall) { Task { await model.reviewUninstall(candidate) } }
+            .accessibilityLabel(AppStrings.uninstallLabel(candidate.label))
+            .disabled(!model.canReviewCandidateActions)
+    }
+
     @ViewBuilder private var actions: some View {
-        if candidate.isActionable {
+        if canOfferUninstall {
+            uninstallAction
+        } else if candidate.isActionable {
             let targets = isSelected ? selection : CandidateActionSummary([candidate])
             Button(targets.primaryTitle) { model.presentCandidateAction(on: candidate) }
                 .disabled(!model.canReviewCandidateActions)
@@ -138,11 +149,11 @@ struct CandidateRow: View {
             Divider()
             Button(isSelected ? AppStrings.deselectRow : AppStrings.selectRow) { model.toggleSelection(candidate) }
                 .disabled(isWorking)
-        } else {
+        } else if !applicationRow {
             Button(AppStrings.scanGuidance, action: guidance)
         }
         if candidate.path != nil {
-            Divider()
+            if candidate.isActionable || !applicationRow || canOfferUninstall { Divider() }
             Button(AppStrings.revealInFinder, action: reveal)
             Button(AppStrings.neverSuggest) { if let path = candidate.path { model.excludePath(path) } }
                 .disabled(isWorking)

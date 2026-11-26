@@ -26,6 +26,9 @@ final class CleanupModel {
     var errorMessage: String?
     var isShowingError = false
     var presentedReview: CleanupReview?
+    var presentedUninstall: ReviewedApplication?
+    var uninstallMessage: String?
+    let uninstaller: any ApplicationUninstalling
     var presentedCleanupReport: CleanupRunReport?
     var lastCleanupReport: CleanupRunReport?
     private var retryContext: RetryReviewContext?
@@ -99,6 +102,7 @@ final class CleanupModel {
 
     init(defaults: UserDefaults = .standard, service: any CleanupOperations = CleanupService(),
          notificationDelivery: any StorageNotificationDelivery = SystemStorageNotificationDelivery(),
+         uninstaller: any ApplicationUninstalling = ApplicationUninstaller(),
          loadPersistedData: Bool = true, startMonitoring: Bool = true, storage: MenuBarStorage? = nil,
          stagedStoreURL: URL? = nil, plannerVolumeDevice: UInt64? = VolumeCapacity.deviceNumber(),
          inspectStaged: @escaping @Sendable (StagedTrashItem) -> StagedItemPresence = { CleanupService.stagedPresence(of: $0) }) {
@@ -109,6 +113,7 @@ final class CleanupModel {
         journal = CleanupSessionJournal(defaults: defaults)
         self.stagedStoreURL = stagedStoreURL ?? (loadPersistedData ? StagedTrashStore.storeURL : nil)
         self.service = service
+        self.uninstaller = uninstaller
         self.notificationDelivery = notificationDelivery
         self.storage = storage ?? MenuBarStorage()
         stagedItems = []
@@ -156,7 +161,7 @@ final class CleanupModel {
 
     private var hasBlockingPrompt: Bool {
         presentedReview != nil || presentedStagedReview != nil || restoringItem != nil || batchReview != nil
-            || isShowingError || editingProject != nil || editingGrowthProject != nil
+            || presentedUninstall != nil || isShowingError || editingProject != nil || editingGrowthProject != nil
     }
 
     var canStartQuickCleanup: Bool {
@@ -762,6 +767,11 @@ final class CleanupModel {
         runScan(forQuickCleanup: false, postCleanup: true)
     }
 
+    func invalidateAfterAppMove() {
+        invalidateDiscovery()
+        retireCleanupInventory()
+    }
+
     private func preferencesDidChange(from old: CleanupPreferences) {
         guard !savedPreferencesUnreadable else { return }
         if let data = try? JSONEncoder().encode(preferences.normalized) {
@@ -770,6 +780,7 @@ final class CleanupModel {
         if !old.hasSameDiscoveryPolicy(as: preferences) {
             invalidateDiscovery()
             presentedReview = nil
+            presentedUninstall = nil
             selectedIDs = []
             statusMessage = AppStrings.policyChanged
         }

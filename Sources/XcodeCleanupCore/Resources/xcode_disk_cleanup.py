@@ -18,6 +18,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Any, Iterable
+from xml.parsers.expat import ExpatError
 
 # Resolve the sibling package in the resource bundle even in isolated Python.
 # The scanner must never create bytecode caches inside a signed application.
@@ -1922,35 +1923,46 @@ def inspection_measurements(candidates: list[Candidate], history: list[dict[str,
 
 def inspect_installed_apps(home: Path, applications: Path) -> list[Candidate]:
     apps: list[Path] = []
-    for root in (applications, home / "Applications"):
-        if not root.is_dir():
+    for root in dict.fromkeys((applications, home / "Applications")):
+        if not root.is_dir() or root.is_symlink():
             continue
-        apps.extend(
-            entry
-            for entry in root.iterdir()
-            if entry.suffix.lower() == ".app"
-            and not entry.is_symlink()
-            and not entry.name.lower().startswith("xcode")
-        )
-    sizes = sizes_for_paths(apps)
-    candidates = [
-        Candidate(
-            id=f"installed-app:{path.name}:{path.stat().st_ino}",
-            category="Installed applications",
+        try:
+            apps.extend(entry for entry in root.iterdir() if entry.suffix.lower() == ".app"
+                        and not entry.is_symlink() and entry.is_dir() and not entry.name.lower().startswith("xcode"))
+        except OSError:
+            add_issue("measurement", "access", root.name, str(root), PolicyMessages.MEASUREMENT_UNAVAILABLE)
+    candidates = []
+    for path, size in sizes_for_paths(apps).items():
+        try:
+            identity = fingerprint(path, size)
+            if identity is None or path.is_symlink() or not path.is_dir():
+                continue
+            contents = path / "Contents"
+            info = contents / "Info.plist"
+            identifier = None
+            if not contents.is_symlink() and not info.is_symlink() and info.is_file() and info.stat().st_size <= 4_194_304:
+                with info.open("rb") as stream:
+                    metadata = plistlib.load(stream)
+                if isinstance(metadata, dict) and metadata.get("CFBundlePackageType") == "APPL":
+                    value = metadata.get("CFBundleIdentifier")
+                    identifier = value if isinstance(value, str) and value.strip() else None
+        except (ValueError, TypeError, OverflowError, OSError, plistlib.InvalidFileException, ExpatError):
+            continue
+        candidates.append(Candidate(
+            id=f"installed-app:{path.name}:{identity['inode']}",
+            category=PolicyMessages.INSTALLED_APPS,
             label=path.stem,
-            path=str(path.resolve(strict=False)),
+            path=str(path),
             bytes=size,
             risk="preserve",
             action="report-only",
-            reason="Large apps are shown for inspection; deleting only the bundle can leave support data behind.",
-            evidence=["Use the app's uninstaller or Finder after reviewing its documents and support data."],
-            regeneration_cost="Reinstalling may require a license, download, settings, and local app data.",
-            fingerprint=fingerprint(path, size),
-        )
-        for path, size in sizes.items()
-        if size >= MIN_SUPPORT_BYTES
-    ]
-    return sorted(candidates, key=lambda item: -item.bytes)[:50]
+            reason=PolicyMessages.APP_INSPECTION,
+            evidence=[PolicyMessages.APP_DATA_RETAINED],
+            regeneration_cost=PolicyMessages.APP_REINSTALL,
+            identifier=identifier,
+            fingerprint=identity,
+        ))
+    return sorted(candidates, key=lambda item: (-item.bytes, item.id))
 
 
 def inspect_large_support_data(home: Path) -> list[Candidate]:

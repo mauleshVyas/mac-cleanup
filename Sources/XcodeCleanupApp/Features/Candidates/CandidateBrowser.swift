@@ -16,6 +16,11 @@ struct CandidateBrowser: View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 browserHeader
+                if model.destination == .applications, let message = model.uninstallMessage {
+                    Label(message, systemImage: "checkmark.circle")
+                        .font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20).padding(.bottom, 10)
+                }
                 Divider()
                 controls(filter: $model.filter, sort: $model.sort)
                 Divider()
@@ -193,6 +198,7 @@ struct CandidateBrowser: View {
 
     private var headerMessage: String {
         switch model.destination {
+        case .applications: AppStrings.applicationsIntro
         case .smartCleanup: AppStrings.smartCleanMessage
         case .protected: AppStrings.protectedMessage
         case .largeFiles: AppStrings.largeFilesMessage

@@ -112,6 +112,34 @@ func run() throws {
         return
     }
     let trashReceipt = CommandLine.arguments.contains("--receipt-trash")
+    if CommandLine.arguments.contains("--uninstall") {
+        let name = "Example Notebook", path = "/fixture/Applications/Example Notebook.app"
+        func openReview() throws -> [AXUIElement] {
+            try press(get("AXButton", "Uninstall " + name))
+            let sheet = flatten([try get("AXSheet", "")])
+            let content = sheet.map(label).joined(separator: "\n")
+            try expect(content.contains(path) && content.contains("org.example.notebook")
+                       && content.contains("Only this application bundle") && content.contains("empty Trash"),
+                       "Refusing to act on a non-fixture or incomplete uninstall review")
+            return sheet
+        }
+        let first = try openReview()
+        guard let cancel = first.first(where: { string($0, kAXRoleAttribute) == "AXButton" && label($0).contains("Cancel") }) else {
+            throw CheckFailure("Missing uninstall Cancel")
+        }
+        try press(cancel)
+        _ = try until({ find("AXSheet", "") == nil ? root : nil }, "Cancel did not dismiss the uninstall review")
+        let second = try openReview()
+        guard let confirm = second.first(where: { string($0, kAXRoleAttribute) == "AXButton"
+            && label($0).trimmingCharacters(in: .whitespacesAndNewlines) == "Move App to Trash" }) else {
+            throw CheckFailure("Missing exact uninstall confirmation")
+        }
+        try press(confirm)
+        _ = try get("AXStaticText", name + " was moved to Finder")
+        try expect(find("AXButton", "Uninstall " + name) == nil && find("AXSheet", "") == nil, "Uninstalled fixture still actionable")
+        print("PASS: app-specific accessible review, Cancel preserves the row, confirmed simulated uninstall refreshes it away")
+        return
+    }
     if CommandLine.arguments.contains("--cleanup-refresh") {
         let moved = "Example completed build cache", kept = "Example package cache"
         let path = "/private/tmp/mac-cleanup-refresh-preview/"

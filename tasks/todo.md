@@ -200,3 +200,10 @@ The local universal ZIP is `dist/share.wcfKGw/Mac-Cleanup-2.9.0-universal.zip`. 
 - [x] Retire obsolete scan results and automatically run one read-only scan without retrying cleanup or interrupting a confirmation.
 - [x] Verify the live list, retained selections, receipt and cancellation with isolated tests and native accessibility checks.
 - [x] Document the verified behavior. All 180 Swift and 105 scanner tests passed. The isolated macOS Accessibility fixture confirmed that after a simulated move and receipt dismissal the original row was gone and the untouched row remained selectable. No user files were cleaned.
+
+### Uninstall a Mac application
+
+- [x] Extend the existing Applications inventory to include small standalone apps; keep every app out of ordinary cleanup, permanent deletion and bulk selection.
+- [x] Add a single-app Uninstall review on macOS 14+: show the bundle, location, size, and what stays; Cancel/Escape leaves everything untouched. Block unsafe, changed, running, system and self bundles.
+- [x] Verified scanner discovery, the Trash boundary, policy and identity rechecks, cancellation and refresh: 133 core Swift tests, 49 app Swift Testing tests, 6 app XCTest tests and 107 Python scanner tests passed. Both native Accessibility fixtures passed, including Cancel/confirm on a synthetic app. No real app was uninstalled. This verifies accessible controls, not spoken VoiceOver.
+- [x] Documented the bundle-only scope and vendor-uninstaller cases in the README. Installed and launched the ad-hoc universal 2.10.0 (23); both slices target macOS 14. Verified incoming and previous signatures and hashes, unchanged preferences, staged receipts and original icon. The original 2.9.0 bundle is intact at `dist/install-2.10.0.XEQLJo/Mac Cleanup.app`; the new archive is `dist/share.nYVOzQ/Mac-Cleanup-2.10.0-universal.zip`. No push or notarization.

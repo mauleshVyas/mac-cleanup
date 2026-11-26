@@ -71,6 +71,13 @@ public struct CleanupService: Sendable {
         CleanupProcessRegistry.shared.isMutationInProgress
     }
 
+    /// Keep Quit from interrupting another explicitly confirmed, native move operation.
+    static func withMutationGuard(_ operation: () async throws -> Void) async rethrows {
+        CleanupProcessRegistry.shared.beginMutation()
+        defer { CleanupProcessRegistry.shared.endMutation() }
+        try await operation()
+    }
+
     public func audit(
         scanRoots: [URL], preferences: CleanupPreferences = CleanupPreferences(), requireIdle: Bool = false,
         progress: @escaping @Sendable (ScanStage) -> Void = { _ in }
@@ -511,6 +518,11 @@ public struct CleanupService: Sendable {
         let directory = base.appendingPathComponent("Xcode Cleanup", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
+    }
+
+    /// Runs a read-only system inspection using the same bounded process lifetime as restore.
+    func inspectionOutput(_ executable: String, _ arguments: [String], timeout: TimeInterval) async throws -> String {
+        try await runProcess(executableURL: URL(fileURLWithPath: executable), arguments: arguments, inspectionTimeout: timeout)
     }
 
     private func runProcess(

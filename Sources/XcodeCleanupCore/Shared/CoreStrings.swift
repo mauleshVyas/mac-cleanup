@@ -9,6 +9,13 @@ import Foundation
 
 enum CoreStrings {
     static let invalidProjectPolicies = "Saved project rules are invalid. Reset the affected rules in Project Budgets before scanning. Other preferences are preserved."
+    enum ApplicationUninstall {
+        static let ineligible = "Only a directly installed, independently removable app from the current scan can be moved to Trash."
+        static let changed = "This app no longer matches the scan or review. Scan again before moving it to Trash."
+        static let protected = "Mac Cleanup cannot uninstall Apple apps, itself, or apps that need their vendor’s uninstaller."
+        static let running = "This app or one of its helpers is running. Quit it before reviewing the uninstall again."
+        static let verificationFailed = "Mac Cleanup could not verify this app’s size, signature, or running processes. Nothing was moved."
+    }
     enum Restore {
         static let invalidBatch = "These receipts do not identify distinct items and original locations from one cleanup session. Review the individual receipts."
         static let unknownOriginalLocation = "This older Trash receipt has no verified original location. Restore the item manually in Finder."

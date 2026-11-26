@@ -21,16 +21,21 @@ enum CleanupReportPreview {
         let watchBanner = mode == "ready-watch-banner" && Bundle.main.bundleIdentifier == "com.codex.mac-cleanup.budget-fixture"
         let cleanupRefresh = mode == "cleanup-refresh"
         let service = try PreviewOperations(selection: ["selection", "retry-review", "ready-watch", "planner"].contains(mode) || watchBanner || cleanupRefresh,
-                                            budget: budget, systemData: mode == "system-data", cleanupRefresh: cleanupRefresh)
+                                            budget: budget, systemData: mode == "system-data", cleanupRefresh: cleanupRefresh,
+                                            uninstall: mode == "uninstall")
         let model = CleanupModel(defaults: defaults, service: service, notificationDelivery: PreviewNotifications(watchBanner: watchBanner),
-                                 loadPersistedData: false, startMonitoring: false,
+                                 uninstaller: service, loadPersistedData: false, startMonitoring: false,
                                  storage: MenuBarStorage(capacityReader: {
                                      mode == "growth" ? (nil, nil) : (UInt64(mode == "planner" ? 14 : 20) * 1_073_741_824, 100 * 1_073_741_824)
                                  }), plannerVolumeDevice: 1, inspectStaged: { item in
                                      guard mode == "staged-presence" else { return .present }
                                      return item.candidateID == "gone" ? .missing : (item.candidateID == "unknown" ? .unverified : .present)
                                  })
-        if mode == "system-data" {
+        if mode == "uninstall" {
+            model.destination = .applications
+            model.scan()
+            return model
+        } else if mode == "system-data" {
             model.destination = .systemData
             model.scan()
             return model
@@ -188,24 +193,37 @@ enum CleanupReportPreview {
 }
 
 private enum PreviewError: Error { case disabled }
-private actor PreviewOperations: CleanupOperations {
+private actor PreviewOperations: CleanupOperations, ApplicationUninstalling {
     func preflightRestore(_ items: [StagedTrashItem]) async throws {
         guard items.count == 2, items.allSatisfy({ $0.path.hasPrefix("/fixture/Trash/") }) else { throw PreviewError.disabled }
     }
     nonisolated let session: AuditSession
     private let cleanupRefresh: Bool
+    private let uninstall: Bool
     private var postMoveSession: AuditSession?
 
-    init(selection: Bool, budget: Bool, systemData: Bool, cleanupRefresh: Bool) throws {
+    init(selection: Bool, budget: Bool, systemData: Bool, cleanupRefresh: Bool, uninstall: Bool) throws {
         self.cleanupRefresh = cleanupRefresh
-        session = try Self.makeSession(selection: selection, budget: budget, systemData: systemData, cleanupRefresh: cleanupRefresh)
+        self.uninstall = uninstall
+        session = try Self.makeSession(selection: selection, budget: budget, systemData: systemData, cleanupRefresh: cleanupRefresh, uninstall: uninstall)
+    }
+
+    func review(_ candidate: CleanupCandidate) throws -> ApplicationUninstallReview {
+        guard uninstall, postMoveSession == nil, session.payload.candidates == [candidate],
+              candidate.path == "/fixture/Applications/Example Notebook.app" else { throw PreviewError.disabled }
+        return .fixture(candidate: candidate, bundleIdentifier: "org.example.notebook")
+    }
+
+    func moveToTrash(_ review: ApplicationUninstallReview) throws {
+        guard let candidate = session.payload.candidates.first, try self.review(candidate) == review else { throw PreviewError.disabled }
+        postMoveSession = try Self.makeSession(selection: false, budget: false, systemData: false, cleanupRefresh: false, movedIDs: [candidate.id])
     }
 
     private static func makeSession(selection: Bool, budget: Bool, systemData: Bool,
-                                    cleanupRefresh: Bool, movedIDs: Set<String> = []) throws -> AuditSession {
+                                    cleanupRefresh: Bool, uninstall: Bool = false, movedIDs: Set<String> = []) throws -> AuditSession {
         let root = URL(fileURLWithPath: cleanupRefresh ? "/private/tmp/mac-cleanup-refresh-preview" : "/private/tmp/mac-cleanup-preview")
         let fixtureRoot = root.path + "/"
-        let candidates: [[String: Any]] = selection ? [
+        var candidates: [[String: Any]] = selection ? [
             ("cache", AppStrings.cleanupPreviewCache, false), ("other", AppStrings.cleanupPreviewOther, false),
             ("protected", AppStrings.cleanupPreviewProtected, true)
         ].enumerated().compactMap { index, entry in
@@ -216,6 +234,13 @@ private actor PreviewOperations: CleanupOperations {
                     "reason": AppStrings.cleanupPreviewLabel, "evidence": [], "regeneration_cost": AppStrings.cleanupPreviewLabel,
                     "fingerprint": ["device": 1, "inode": index + 1, "uid": 501, "modified_ns": 3, "bytes": 1048576]]
         } : []
+        if uninstall {
+            candidates.append(["id": "installed-app:Example Notebook.app:7", "category": AppStrings.applications,
+                               "label": AppStrings.qaUninstallApp, "path": "/fixture/Applications/Example Notebook.app",
+                               "identifier": "org.example.notebook", "bytes": 4096, "risk": "preserve", "action": "report-only",
+                               "reason": AppStrings.cleanupPreviewLabel, "evidence": [], "regeneration_cost": AppStrings.cleanupPreviewLabel,
+                               "fingerprint": ["device": 1, "inode": 7, "uid": 501, "modified_ns": 1, "bytes": 4096]])
+        }
         let measured: [[String: Any]] = systemData ? ["build", "build/nested", "logs"].enumerated().map { index, path in
             ["id": "storage:" + fixtureRoot + path, "label": path, "category": AppStrings.cleanupPreviewCache,
              "path": fixtureRoot + path, "bytes": (3 - index) * 1_048_576]
