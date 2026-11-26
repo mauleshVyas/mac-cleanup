@@ -49,8 +49,11 @@ public struct StorageSnapshot: Codable, Identifiable, Equatable, Sendable {
     public let date: Date
     public let scope: String
     public let measurements: [StorageMeasurement]
+    /// First measured scan after a confirmed move from this workspace; not the size at deletion time.
+    public let postCleanupWorkspacePaths: Set<String>?
 
-    public init(id: String, date: Date, scope: String, measurements: [StorageMeasurement]) {
+    public init(id: String, date: Date, scope: String, measurements: [StorageMeasurement],
+                postCleanupWorkspacePaths: Set<String>? = nil) {
         self.id = id
         self.date = date
         self.scope = scope
@@ -58,7 +61,10 @@ public struct StorageSnapshot: Codable, Identifiable, Equatable, Sendable {
         // same path twice, even if a candidate changes category or identity.
         var kept: [StorageMeasurement] = []
         var identifiers: Set<String> = []
+        let idCounts = Dictionary(measurements.map { ($0.id, 1) }, uniquingKeysWith: +)
+        let pathCounts = Dictionary(measurements.map { ($0.path, 1) }, uniquingKeysWith: +)
         for item in measurements.sorted(by: { ($0.path.count, $0.path, $0.id) < ($1.path.count, $1.path, $1.id) }) {
+            if item.path.hasSuffix("/test-products"), idCounts[item.id] != 1 || pathCounts[item.path] != 1 { continue }
             guard item.path.hasPrefix("/"), !identifiers.contains(item.id),
                   !kept.contains(where: { $0.path == item.path || item.path.hasPrefix($0.path == "/" ? "/" : $0.path + "/") }) else { continue }
             kept.append(item)
@@ -66,6 +72,7 @@ public struct StorageSnapshot: Codable, Identifiable, Equatable, Sendable {
             if kept.count == 2_000 { break }
         }
         self.measurements = kept.sorted { $0.id < $1.id }
+        self.postCleanupWorkspacePaths = postCleanupWorkspacePaths.map { $0.intersection(kept.map(\.path)) }
     }
 }
 

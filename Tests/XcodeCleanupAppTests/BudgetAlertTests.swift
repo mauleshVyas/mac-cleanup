@@ -104,6 +104,21 @@ struct BudgetAlertTests {
         #expect(scoped.eligible.count == 1 && scoped.keeping.contains { $0.reason == AppStrings.bundleKeepingReason("excluded") })
     }
 
+    @Test func onlyAConfirmedMoveFromTheReviewedWorkspaceMarksItsNextScan() throws {
+        let payload = try JSONDecoder().decode(AuditPayload.self, from: BudgetReviewFixture.data())
+        let space = try #require(payload.testProductWorkspaces?.first)
+        let row = try #require(payload.candidates.first { $0.isRecommended && $0.path?.hasPrefix(space.path + "/") == true })
+        func result(_ state: String) throws -> ApplyResult {
+            try JSONDecoder().decode(ApplyResult.self, from: JSONSerialization.data(withJSONObject: [
+                "applied_at": "fixture", "results": [["id": row.id, "result": state, "path": "/fixture/Trash/bundle"]],
+                "note": "fixture"
+            ]))
+        }
+        #expect(try CleanupModel.movedWorkspacePaths(in: payload, reviewed: [row], result: result("moved-to-trash")) == [space.path])
+        #expect(try CleanupModel.movedWorkspacePaths(in: payload, reviewed: [], result: result("moved-to-trash")).isEmpty)
+        #expect(try CleanupModel.movedWorkspacePaths(in: payload, reviewed: [row], result: result("unconfirmed")).isEmpty)
+    }
+
     @Test func crossingSendsExactRouteAndColdOpenStartsOnlyAReadOnlyScan() async throws {
         let (model, fake, alerts, route) = try fixture(measured: BudgetReviewFixture.maximum)
         model.preferences.notificationsEnabled = true

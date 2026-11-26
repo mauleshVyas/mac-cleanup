@@ -16,7 +16,7 @@ enum CleanupReportPreview {
     static func makeModel(mode: String) throws -> CleanupModel {
         guard let defaults = UserDefaults(suiteName: suite) else { throw PreviewError.disabled }
         defaults.removePersistentDomain(forName: suite)
-        let budget = mode == "budget-alert"
+        let budget = mode == "budget-alert" || mode == "workspace-growth"
         let service = try PreviewOperations(selection: mode == "selection" || mode == "retry-review", budget: budget)
         let model = CleanupModel(defaults: defaults, service: service, notificationDelivery: PreviewNotifications(),
                                  loadPersistedData: false, startMonitoring: false,
@@ -54,6 +54,21 @@ enum CleanupReportPreview {
         }
         if budget {
             model.preferences.projectPolicies[BudgetReviewFixture.id] = ProjectRetentionPolicy(maximumBytes: UInt64(BudgetReviewFixture.maximum))
+            if mode == "workspace-growth", let space = service.session.payload.testProductWorkspaces?.first {
+                model.destination = .growth
+                model.scan()
+                Task { @MainActor in
+                    await model.scanTask?.value
+                    let scope = service.session.payload.host + "|" + service.session.payload.home
+                    let now = Date()
+                    for (index, size) in [nil, 2, 5, 8].enumerated() {
+                        let rows = size.map { [StorageMeasurement(id: "storage:" + space.path, label: space.name,
+                            category: space.provider + " test products", project: space.name, path: space.path, bytes: UInt64($0) * 1_048_576)] } ?? []
+                        model.history.record(.init(id: "fixture-trend-\(index)", date: now.addingTimeInterval(Double(index + 1)),
+                                                   scope: scope, measurements: rows, postCleanupWorkspacePaths: index == 1 ? [space.path] : nil))
+                    }
+                }
+            }
             return model
         } else if mode == "selection" {
             model.destination = .caches

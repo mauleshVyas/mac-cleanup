@@ -9,6 +9,16 @@ import Foundation
 import XcodeCleanupCore
 
 extension AppStrings {
+    static let workspaceGrowth = "Test bundle growth"
+    static let growthWorkspace = "Workspace"
+    static let growthEditRetention = "Adjust Retention…"
+    static let workspaceNoReadings = "No comparable measurements for this workspace yet."
+    static func workspaceChoice(_ name: String, _ provider: String) -> String { "\(name) · \(provider)" }
+    static func growthBaselineAfterCleanup(_ date: String) -> String { "\(date) · First scan after cleanup" }
+    static func growthSinceCleanup(_ delta: String) -> String { "Test bundle size change since the first scan after cleanup: \(delta)" }
+    static func workspaceReadings(_ count: Int, increases: Int) -> String {
+        "\(count) recent \(count == 1 ? "scan" : "scans") · \(increases) measured \(increases == 1 ? "increase" : "increases")"
+    }
     static let whatGrew = "What Grew"
     static let growthSubtitle = "See which measured locations are growing between scans."
     static let growthScope = "Matched locations only—not a whole-disk total. Sizes may overlap physically on APFS. Missing or unreadable locations are not counted as freed space."

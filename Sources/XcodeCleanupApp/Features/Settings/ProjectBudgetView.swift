@@ -122,7 +122,7 @@ private struct ProjectBudgetRow: View {
     }
 }
 
-private struct ProjectPolicyEditor: View {
+struct ProjectPolicyEditor: View {
     let draft: ProjectPolicyDraft
     let save: (ProjectRetentionPolicy) -> Void
     @State private var policy: ProjectRetentionPolicy

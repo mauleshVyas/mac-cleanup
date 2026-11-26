@@ -99,6 +99,19 @@ func run() throws {
         return
     }
     let trashReceipt = CommandLine.arguments.contains("--receipt-trash")
+    if CommandLine.arguments.contains("--workspace-growth") {
+        _ = try get("AXStaticText", "size change since the first scan after cleanup: +6 MB")
+        _ = try until({ windows().first { label($0).contains("2 measured increases") } }, "Missing growth count")
+        try press(get("AXButton", "Adjust Retention"))
+        _ = try get("AXSheet", "")
+        _ = try until({ windows().first { label($0).contains("Demo:QA") } }, "Wrong project editor")
+        try press(get("AXButton", "Cancel"))
+        try press(get("AXButton", "Review Test Bundles"))
+        _ = try get("AXWindow", "Project Test Bundles")
+        try expect(find("AXSheet", "") == nil, "Opening the checklist must not confirm a move")
+        print("PASS: measured workspace growth and scoped retention / bundle review links")
+        return
+    }
     if CommandLine.arguments.contains("--retry-review") {
         try press(get("AXButton", "Rescan & Review Unfinished Items"))
         _ = try get("AXStaticText", "1 of 2 previously reviewed items still qualify")

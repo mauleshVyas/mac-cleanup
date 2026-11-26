@@ -23,6 +23,9 @@ struct StorageInsightsView: View {
                 if let message = model.historyMessage {
                     Label(message, systemImage: "exclamationmark.triangle").font(.callout)
                 }
+                if !model.projectWorkspaces.isEmpty {
+                    WorkspaceGrowthSection(model: model)
+                }
                 ForEach(model.auditSession?.payload.measurementWarnings ?? [], id: \.self) { warning in
                     Label(warning, systemImage: "exclamationmark.triangle").font(.callout)
                 }

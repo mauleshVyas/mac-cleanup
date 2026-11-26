@@ -49,9 +49,11 @@ final class CleanupModel {
     }
     var scheduleNow = Date()
     var history = StorageHistory()
+    private var postCleanupBaselines: [String: Set<String>] = [:]
     var historyMessage: String?
     var growthBaselineID: String?
     var editingProject: ProjectPolicyDraft?
+    var editingGrowthProject: ProjectPolicyDraft?
     var scanLifecycle = ScanLifecycle()
     var scanStage: ScanStage = .preparing
     var scanStartedAt: Date?
@@ -139,7 +141,7 @@ final class CleanupModel {
 
     var isPresentingPrompt: Bool {
         presentedReview != nil || presentedStagedReview != nil || restoringItem != nil
-            || presentedCleanupReport != nil || isShowingError || editingProject != nil
+            || presentedCleanupReport != nil || isShowingError || editingProject != nil || editingGrowthProject != nil
     }
 
     var canStartQuickCleanup: Bool {
@@ -405,7 +407,7 @@ final class CleanupModel {
             }
         case .projectBundles(let id):
             let chosen = Set(review.candidates.map(\.id))
-            return projectBundleFindings(for: id)?.eligible.filter { chosen.contains($0.id) } ?? []
+            return scopedTestBundles(id).filter { chosen.contains($0.id) }
         }
     }
 
@@ -443,6 +445,10 @@ final class CleanupModel {
                     selectedIDs: ids,
                     allowIrreversibleSimulatorDeletion: allowIrreversible
                 )
+                let touched = Self.movedWorkspacePaths(in: auditSession.payload, reviewed: review.candidates, result: outcome.result)
+                if !touched.isEmpty {
+                    postCleanupBaselines[auditSession.payload.host + "|" + auditSession.payload.home, default: []].formUnion(touched)
+                }
                 stagedItems = StagedTrashStore.merging(stagedItems, with: outcome.stagedItems)
                 var warnings = [outcome.trackingWarning, outcome.stagedItems.isEmpty ? nil : saveStagedItems()].compactMap { $0 }
                 selectedIDs.subtract(ids)
@@ -640,7 +646,7 @@ final class CleanupModel {
         }
         var rows = context.draft.unchanged(in: candidates)
         if let project = context.projectID {
-            let allowed = Set(projectBundleFindings(for: project)?.eligible ?? [])
+            let allowed = Set(scopedTestBundles(project))
             rows = rows.filter(allowed.contains)
         }
         guard let review = CleanupReview(auditURL: session.auditURL, candidates: rows,
@@ -730,9 +736,11 @@ final class CleanupModel {
     }
 
     private func recordHistory(_ session: AuditSession) {
+        let scope = session.payload.host + "|" + session.payload.home
+        let markers = postCleanupBaselines.removeValue(forKey: scope)
         guard let measurements = session.payload.storageMeasurements else { return }
         history.record(StorageSnapshot(id: session.directoryURL.lastPathComponent, date: .now,
-                                       scope: session.payload.host + "|" + session.payload.home, measurements: measurements))
+                                       scope: scope, measurements: measurements, postCleanupWorkspacePaths: markers))
         if !comparisonBaselines.contains(where: { $0.id == growthBaselineID }) {
             growthBaselineID = comparisonBaselines.first?.id
         }
