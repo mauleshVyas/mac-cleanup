@@ -8,6 +8,14 @@ engine remains the foundation; version 2 expands it to the rest of the Mac.
 For contributors: [Architecture and code ownership](ARCHITECTURE.md) explains
 where a feature belongs, which layer can perform cleanup, and how to verify a change.
 
+### What changed in 2.8.0
+
+After a cleanup, the receipt shows what moved to Trash and how much available
+space actually changed. A folder's size at the last scan is not space freed.
+Missing disk readings are labeled; a decrease is shown as a decrease.
+After permanent deletion, items already absent are listed separately from
+items this run removed. The receipt cannot delete or retry anything.
+
 ### What changed in 2.7.1
 
 The project-budget bar now labels what stays, what’s selected for Trash, and

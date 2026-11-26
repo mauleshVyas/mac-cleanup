@@ -52,6 +52,14 @@ to verify the named action reopens the main window. The script only acts on
 the exact test notification and cancels before any mutation. Do not use the
 production app identity for this test.
 
+For cleanup receipts, run the same isolated DEBUG fixture with
+`MAC_CLEANUP_QA_RESULT=receipt-trash` or `receipt-deleted` and pass the
+matching `--receipt-trash` or `--receipt-deleted` flag to the verification
+script. It checks the readouts and available actions, then dismisses the sheet.
+The first fixture models a Trash move with no change in available space; the
+second models a permanent deletion, an already absent path and a missing
+capacity reading. Neither fixture performs a filesystem cleanup.
+
 ## Adding a feature
 
 Start with the feature that owns the behavior. Only move a view or formatter

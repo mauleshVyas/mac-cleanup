@@ -152,3 +152,16 @@
 - The isolated native fixture exposed growth, shrink, unchanged, and new-baseline values through accessibility. The real Notification Center action reopened the closed fixture and showed the live budget legend. Both the scoped and menu-bar cleanup reviews were cancelled; no data was moved or deleted. Spoken VoiceOver was not exercised.
 - The universal 2.7.1 (20) ZIP is in `dist/share.d0QX9K/`. Checked the extracted bundle's strict signatures and both architecture slices. Fixed the optional notarization script's failing architecture gate and verified it accepts the universal executable and rejects a thin one. No notarization, live cleanup, or replacement of the installed 2.7.0 app was performed.
 - Next visualization candidate: cleanup receipts that clearly distinguish recoverable items in Trash, permanent removals, and measured free-space change. Do not put logically overlapping APFS sizes into a whole-disk stacked chart.
+
+## Cleanup receipts
+
+- [x] Trace both cleanup paths and model only confirmed outcomes and genuine capacity readings.
+- [x] Show what moved to Trash, what was permanently removed, and how available space changed in a native, accessible receipt.
+- [x] Test mixed, partial, missing, unchanged and decreasing measurements; verify the receipt and dismissal in an isolated app fixture.
+- [x] Document checks, limitations and packaging before local handoff.
+
+### Verification review
+
+- 128 Swift tests (85 core, 37 app Swift Testing, 6 XCTest) and 104 Python scanner tests passed once writable space was available. The service regression test uses temporary files; an unrepresentable logical total no longer interrupts reporting of confirmed deletions.
+- Both receipt fixtures passed native accessibility checks for readouts, allowed buttons and dismissal: a 3 GB Trash move on an unchanged volume, and a permanent deletion with one already-absent item and one missing disk reading. No spoken VoiceOver session, real permanent deletion, or Intel runtime test was performed.
+- Built 2.8.0 (21) at `dist/share.uffMt8/Mac-Cleanup-2.8.0-universal.zip`. Verified the extracted app's ad-hoc signature, arm64 and x86_64 slices, macOS 14.0 minimum in both, and original installed icon byte for byte. No notarization, install or push.
