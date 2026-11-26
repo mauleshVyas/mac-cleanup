@@ -27,7 +27,7 @@ final class CleanupModel {
     var isShowingError = false
     var presentedReview: CleanupReview?
     var presentedUninstall: ReviewedApplication?
-    var uninstallMessage: String?
+    var uninstallReceipt: AppUninstallReceipt?
     let uninstaller: any ApplicationUninstalling
     var presentedCleanupReport: CleanupRunReport?
     var lastCleanupReport: CleanupRunReport?

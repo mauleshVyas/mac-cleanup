@@ -13,7 +13,7 @@ offline resource of Core, not a separately installed tool.
 | How browsing scopes, filters, searches or sorts candidates | `Features/Candidates/CandidateQuery.swift` in the app target; the sidebar and browser use the same rules |
 | Reusable view components or UI copy | `Sources/XcodeCleanupApp/Shared/Components/` and `Shared/Strings/` |
 | Audit identities, approval snapshots or results | `Sources/XcodeCleanupCore/Audit/`, `Review/` and `Execution/` |
-| Single application uninstall | `Features/Applications/` owns the dedicated review; Core’s `Execution/ApplicationUninstaller.swift` verifies the bundle and calls native Trash. Installed-app candidates stay preserve/report-only. |
+| Single application uninstall | `Features/Applications/` owns the review, sheet-local leftover selection, and result display. Core snapshots eligible Library items, rechecks the bundle and reviewed targets, and performs native Trash moves. Installed-app candidates stay preserve/report-only. |
 | History, schedules, scan lifecycle or Trash receipts | The matching Core folder: `Storage/`, `Monitoring/`, `Scan/` or `Trash/` |
 | Discovery, fingerprints, activity checks or scanner apply behavior | `Sources/XcodeCleanupCore/Resources/xcode_disk_cleanup.py` |
 | Scanner reporting, device-name lookup or policy wording | `Sources/XcodeCleanupCore/Resources/cleanup_scanner/` |
@@ -71,8 +71,8 @@ package and verify it works from a copied app using isolated Python.
 Run `swift test -j 2` for Swift model, policy and service coverage and
 `python3 -B -m unittest discover -s Tests/ScannerTests` for scanner coverage.
 Tests of destructive paths use fixtures; never substitute real user data.
-The DEBUG `uninstall` and `cleanup-refresh` modes of the isolated fixture accept
-the matching `--uninstall` and `--cleanup-refresh` accessibility scripts.
+The DEBUG `uninstall` fixture supports `--uninstall` (bundle only) and `--uninstall-leftovers`
+(select a subset, simulate one changed item, verify the receipt). The `cleanup-refresh` fixture supports `--cleanup-refresh`.
 Moves update only in-memory fixture inventories; never use the live app as the target.
 Run `./scripts/build-app.sh --share` to check universal packaging and ad-hoc
 signatures. This does not install the app or establish notarization.

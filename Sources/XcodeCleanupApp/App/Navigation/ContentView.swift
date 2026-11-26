@@ -40,6 +40,9 @@ struct ContentView: View {
                             .padding()
                         }
                         ScanControlView(model: model)
+                        if model.destination == .applications, let receipt = model.uninstallReceipt {
+                            ApplicationUninstallReceiptView(receipt: receipt)
+                        }
                     }
                 }
                 .navigationTitle(model.destination.title)
@@ -50,7 +53,7 @@ struct ContentView: View {
         }
         .frame(minWidth: 1_040, minHeight: 720)
         .sheet(item: $model.presentedUninstall) { request in
-            ApplicationUninstallSheet(request: request, model: model)
+            ApplicationUninstallSheet(request: request, model: model).id(request.id)
         }
         .sheet(item: $model.presentedReview) { review in
             CleanupReviewSheet(review: review, model: model)

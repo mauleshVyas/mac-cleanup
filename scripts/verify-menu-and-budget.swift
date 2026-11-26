@@ -112,32 +112,59 @@ func run() throws {
         return
     }
     let trashReceipt = CommandLine.arguments.contains("--receipt-trash")
-    if CommandLine.arguments.contains("--uninstall") {
+    let withLeftovers = CommandLine.arguments.contains("--uninstall-leftovers")
+    if CommandLine.arguments.contains("--uninstall") || withLeftovers {
         let name = "Example Notebook", path = "/fixture/Applications/Example Notebook.app"
+        let cache = "/fixture/Library/Caches/org.example.notebook", prefs = "/fixture/Library/Preferences/org.example.notebook.plist"
+        let support = "/fixture/Library/Application Support/org.example.notebook"
+        func checkbox(_ elements: [AXUIElement], _ path: String) throws -> AXUIElement {
+            guard let element = elements.first(where: { string($0, kAXRoleAttribute) == "AXCheckBox" && label($0).contains(path) }) else {
+                throw CheckFailure("Missing checkbox for \(path)")
+            }
+            return element
+        }
         func openReview() throws -> [AXUIElement] {
             try press(get("AXButton", "Uninstall " + name))
             let sheet = flatten([try get("AXSheet", "")])
             let content = sheet.map(label).joined(separator: "\n")
             try expect(content.contains(path) && content.contains("org.example.notebook")
-                       && content.contains("Only this application bundle") && content.contains("empty Trash"),
+                       && content.contains("Unchecked items stay") && content.contains("empty Trash"),
                        "Refusing to act on a non-fixture or incomplete uninstall review")
+            for path in [cache, prefs, support] {
+                let check = try checkbox(sheet, path)
+                try expect((attr(check, kAXValueAttribute) as? NSNumber)?.boolValue == false, "Expected unchecked \(path)")
+            }
             return sheet
         }
         let first = try openReview()
+        try press(checkbox(first, prefs))
+        _ = try get("AXButton", "Move App and 1 Item to Trash")
         guard let cancel = first.first(where: { string($0, kAXRoleAttribute) == "AXButton" && label($0).contains("Cancel") }) else {
             throw CheckFailure("Missing uninstall Cancel")
         }
         try press(cancel)
         _ = try until({ find("AXSheet", "") == nil ? root : nil }, "Cancel did not dismiss the uninstall review")
         let second = try openReview()
-        guard let confirm = second.first(where: { string($0, kAXRoleAttribute) == "AXButton"
-            && label($0).trimmingCharacters(in: .whitespacesAndNewlines) == "Move App to Trash" }) else {
-            throw CheckFailure("Missing exact uninstall confirmation")
+        if withLeftovers {
+            try press(checkbox(second, cache))
+            try press(checkbox(second, support))
         }
+        let title = withLeftovers ? "Move App and 2 Items to Trash" : "Move App to Trash"
+        let confirm = try get("AXButton", title)
+        try expect(label(confirm).trimmingCharacters(in: .whitespacesAndNewlines) == title, "Missing exact uninstall confirmation")
         try press(confirm)
-        _ = try get("AXStaticText", name + " was moved to Finder")
+        _ = try get("AXStaticText", withLeftovers ? "1 of 2 selected" : "No related files were moved")
+        if withLeftovers {
+            let details = try until({ windows().first { (attr($0, kAXRoleAttribute) as? String) == "AXDisclosureTriangle"
+                && label($0).contains("Selected file results") } }, "Missing selected file result disclosure")
+            try press(details)
+            _ = try get("AXStaticText", cache)
+            _ = try get("AXStaticText", support)
+            _ = try get("AXStaticText", "Move not confirmed")
+            try expect(find("AXStaticText", prefs) == nil, "Unselected preferences were reported as moved or attempted")
+        }
         try expect(find("AXButton", "Uninstall " + name) == nil && find("AXSheet", "") == nil, "Uninstalled fixture still actionable")
-        print("PASS: app-specific accessible review, Cancel preserves the row, confirmed simulated uninstall refreshes it away")
+        print("PASS: unchecked on open and after Cancel, exact confirmation, \(withLeftovers ? "selected subset and partial receipt" : "bundle-only receipt"), removed app no longer actionable")
         return
     }
     if CommandLine.arguments.contains("--cleanup-refresh") {

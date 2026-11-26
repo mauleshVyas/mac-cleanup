@@ -14,7 +14,8 @@ import UserNotifications
 @MainActor
 enum CleanupReportPreview {
     static let suite = "com.codex.mac-cleanup.result-preview"
-    static func makeModel(mode: String) throws -> CleanupModel {
+    static func makeModel(mode: String, instance: UUID? = nil) throws -> CleanupModel {
+        let suite = instance.map { Self.suite + "." + $0.uuidString } ?? Self.suite
         guard let defaults = UserDefaults(suiteName: suite) else { throw PreviewError.disabled }
         defaults.removePersistentDomain(forName: suite)
         let budget = mode == "budget-alert" || mode == "workspace-growth"
@@ -189,7 +190,10 @@ enum CleanupReportPreview {
         return model
     }
 
-    static func clearPreferences() { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    static func clearPreferences(instance: UUID? = nil) {
+        let domain = instance.map { suite + "." + $0.uuidString } ?? suite
+        UserDefaults(suiteName: domain)?.removePersistentDomain(forName: domain)
+    }
 }
 
 private enum PreviewError: Error { case disabled }
@@ -200,6 +204,7 @@ private actor PreviewOperations: CleanupOperations, ApplicationUninstalling {
     nonisolated let session: AuditSession
     private let cleanupRefresh: Bool
     private let uninstall: Bool
+    private var issuedAppReview: ApplicationUninstallReview?
     private var postMoveSession: AuditSession?
 
     init(selection: Bool, budget: Bool, systemData: Bool, cleanupRefresh: Bool, uninstall: Bool) throws {
@@ -208,15 +213,30 @@ private actor PreviewOperations: CleanupOperations, ApplicationUninstalling {
         session = try Self.makeSession(selection: selection, budget: budget, systemData: systemData, cleanupRefresh: cleanupRefresh, uninstall: uninstall)
     }
 
-    func review(_ candidate: CleanupCandidate) throws -> ApplicationUninstallReview {
+    func review(_ candidate: CleanupCandidate, excludedPaths: [String]) throws -> ApplicationUninstallReview {
         guard uninstall, postMoveSession == nil, session.payload.candidates == [candidate],
               candidate.path == "/fixture/Applications/Example Notebook.app" else { throw PreviewError.disabled }
-        return .fixture(candidate: candidate, bundleIdentifier: "org.example.notebook")
+        var policy = CleanupPreferences()
+        policy.excludedPaths = excludedPaths
+        let items: [ApplicationLeftover] = [
+            .fixture(path: "/fixture/Library/Caches/org.example.notebook", kind: .cache, bytes: 2048),
+            .fixture(path: "/fixture/Library/Preferences/org.example.notebook.plist", kind: .preferences, bytes: 1024),
+            .fixture(path: "/fixture/Library/Application Support/org.example.notebook", kind: .support, bytes: 8192)
+        ]
+        let review = ApplicationUninstallReview.fixture(candidate: candidate, bundleIdentifier: "org.example.notebook",
+                                                       leftovers: items.filter { !policy.excludes(path: $0.path) })
+        issuedAppReview = review
+        return review
     }
 
-    func moveToTrash(_ review: ApplicationUninstallReview) throws {
-        guard let candidate = session.payload.candidates.first, try self.review(candidate) == review else { throw PreviewError.disabled }
+    func moveToTrash(_ review: ApplicationUninstallReview, selectedLeftoverIDs: Set<String>) throws -> ApplicationUninstallOutcome {
+        guard let candidate = session.payload.candidates.first, uninstall, postMoveSession == nil, issuedAppReview == review,
+              selectedLeftoverIDs.isSubset(of: Set(review.leftovers.map(\.id))) else { throw PreviewError.disabled }
+        let chosen = review.leftovers.filter { selectedLeftoverIDs.contains($0.id) }
         postMoveSession = try Self.makeSession(selection: false, budget: false, systemData: false, cleanupRefresh: false, movedIDs: [candidate.id])
+        // Simulate one target changing after review; never perform a real Trash operation.
+        return .init(movedLeftoverPaths: chosen.filter { $0.kind != .support }.map(\.path),
+                     keptLeftoverPaths: chosen.filter { $0.kind == .support }.map(\.path))
     }
 
     private static func makeSession(selection: Bool, budget: Bool, systemData: Bool,

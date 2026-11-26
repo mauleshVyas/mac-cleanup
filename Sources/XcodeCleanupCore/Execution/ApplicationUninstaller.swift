@@ -9,8 +9,29 @@ import Security
 
 /// A separate single-bundle operation. Installed-app rows never enter bulk cleanup.
 public protocol ApplicationUninstalling: Sendable {
-    func review(_ candidate: CleanupCandidate) async throws -> ApplicationUninstallReview
-    func moveToTrash(_ review: ApplicationUninstallReview) async throws
+    func review(_ candidate: CleanupCandidate, excludedPaths: [String]) async throws -> ApplicationUninstallReview
+    func moveToTrash(_ review: ApplicationUninstallReview, selectedLeftoverIDs: Set<String>) async throws -> ApplicationUninstallOutcome
+}
+
+public extension ApplicationUninstalling {
+    func review(_ candidate: CleanupCandidate) async throws -> ApplicationUninstallReview {
+        try await review(candidate, excludedPaths: [])
+    }
+
+    func moveToTrash(_ review: ApplicationUninstallReview) async throws {
+        _ = try await moveToTrash(review, selectedLeftoverIDs: [])
+    }
+}
+
+public struct ApplicationUninstallOutcome: Equatable, Sendable {
+    public let movedLeftoverPaths: [String]
+    /// Only selected paths whose move was not confirmed, never unselected paths.
+    public let keptLeftoverPaths: [String]
+
+    public init(movedLeftoverPaths: [String] = [], keptLeftoverPaths: [String] = []) {
+        self.movedLeftoverPaths = movedLeftoverPaths
+        self.keptLeftoverPaths = keptLeftoverPaths
+    }
 }
 
 public struct ApplicationUninstallReview: Identifiable, Equatable, Sendable {
@@ -18,21 +39,26 @@ public struct ApplicationUninstallReview: Identifiable, Equatable, Sendable {
     public let name: String
     public let path: String
     public let bundleIdentifier: String
+    public let leftovers: [ApplicationLeftover]
+    public let leftoverScanIncomplete: Bool
     public var bytes: UInt64 { candidate.bytes }
     fileprivate let candidate: CleanupCandidate
     fileprivate let identity: BundleIdentity?
+    fileprivate let excludedPaths: [String]
 
     #if DEBUG
     /// For the fixture UI and test spies only. A live uninstaller cannot use this review.
-    static func fixture(candidate: CleanupCandidate, bundleIdentifier: String) -> Self {
+    static func fixture(candidate: CleanupCandidate, bundleIdentifier: String, leftovers: [ApplicationLeftover] = [],
+                        leftoverScanIncomplete: Bool = false) -> Self {
         Self(name: candidate.label, path: candidate.path ?? "", bundleIdentifier: bundleIdentifier,
-             candidate: candidate, identity: nil)
+             leftovers: leftovers, leftoverScanIncomplete: leftoverScanIncomplete, candidate: candidate,
+             identity: nil, excludedPaths: [])
     }
     #endif
 }
 
 enum ApplicationUninstallError: LocalizedError, Equatable {
-    case ineligible, changed, protected, running, verificationFailed
+    case ineligible, changed, protected, running, verificationFailed, moveNotConfirmed
 
     var errorDescription: String? {
         switch self {
@@ -41,6 +67,7 @@ enum ApplicationUninstallError: LocalizedError, Equatable {
         case .protected: CoreStrings.ApplicationUninstall.protected
         case .running: CoreStrings.ApplicationUninstall.running
         case .verificationFailed: CoreStrings.ApplicationUninstall.verificationFailed
+        case .moveNotConfirmed: CoreStrings.ApplicationUninstall.moveNotConfirmed
         }
     }
 }
@@ -52,41 +79,93 @@ public struct ApplicationUninstaller: ApplicationUninstalling {
     }
 
     private let roots: [URL]
+    private let library: URL
     private let runningApps: @Sendable () async throws -> [RunningApp]
+    private let checkUnused: @Sendable (URL, ApplicationLeftoverKind) async throws -> Void
     private let checkSigning: @Sendable (URL) throws -> Void
     private let trash: @Sendable (URL) throws -> Void
 
     public init() {
-        self.init(roots: [URL(fileURLWithPath: "/Applications"),
-                          FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")],
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        self.init(roots: [URL(fileURLWithPath: "/Applications"), home.appendingPathComponent("Applications")],
+                  library: home.appendingPathComponent("Library"),
                   runningApps: { try await Self.runningInventory() },
+                  checkUnused: { try await Self.requireUnused($0, kind: $1) },
                   checkSigning: { try Self.requireNonAppleCode($0) },
                   trash: { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) })
     }
 
-    init(roots: [URL], runningApps: @escaping @Sendable () async throws -> [RunningApp],
+    init(roots: [URL], library: URL, runningApps: @escaping @Sendable () async throws -> [RunningApp],
+         checkUnused: @escaping @Sendable (URL, ApplicationLeftoverKind) async throws -> Void,
          checkSigning: @escaping @Sendable (URL) throws -> Void, trash: @escaping @Sendable (URL) throws -> Void) {
         self.roots = roots
+        self.library = library
         self.runningApps = runningApps
+        self.checkUnused = checkUnused
         self.checkSigning = checkSigning
         self.trash = trash
     }
 
     /// Captures both the scanner fingerprint and the app's executable/plist identities without executing any bundle code.
-    public func review(_ candidate: CleanupCandidate) async throws -> ApplicationUninstallReview {
+    public func review(_ candidate: CleanupCandidate, excludedPaths: [String]) async throws -> ApplicationUninstallReview {
+        guard let path = candidate.path, !ApplicationLeftoverInspector.excluded(path, by: excludedPaths) else {
+            throw ApplicationUninstallError.ineligible
+        }
         let (url, identity) = try await inspect(candidate, reviewing: nil)
+        let inspector = ApplicationLeftoverInspector(library: library, bundleID: identity.identifier)
+        var scan = try inspector.discover(excludedPaths: excludedPaths)
+        if !scan.items.isEmpty, !inspector.uniqueInstallation(in: roots, ignoring: url) {
+            scan = ([], true)
+        }
+        try Task.checkCancellation()
         return ApplicationUninstallReview(name: url.deletingPathExtension().lastPathComponent, path: url.path,
-                                          bundleIdentifier: identity.identifier, candidate: candidate, identity: identity)
+                                          bundleIdentifier: identity.identifier, leftovers: scan.items, leftoverScanIncomplete: scan.incomplete,
+                                          candidate: candidate, identity: identity, excludedPaths: excludedPaths)
     }
 
-    /// Nothing outside the bundle is a target. There is no permanent or privileged fallback.
-    public func moveToTrash(_ review: ApplicationUninstallReview) async throws {
-        guard let approved = review.identity else { throw ApplicationUninstallError.ineligible }
-        try await CleanupService.withMutationGuard {
+    /// The bundle moves first; independent leftover refusals never obscure that success.
+    public func moveToTrash(_ review: ApplicationUninstallReview, selectedLeftoverIDs: Set<String>) async throws -> ApplicationUninstallOutcome {
+        guard let approved = review.identity, selectedLeftoverIDs.isSubset(of: review.leftovers.map(\.id)),
+              !ApplicationLeftoverInspector.excluded(review.path, by: review.excludedPaths) else { throw ApplicationUninstallError.ineligible }
+        return try await CleanupService.withMutationGuard {
             let (url, _) = try await inspect(review.candidate, reviewing: approved)
             try Task.checkCancellation()
             try trash(url)
+            guard Self.absent(url) else { throw ApplicationUninstallError.moveNotConfirmed }
+            let inspector = ApplicationLeftoverInspector(library: library, bundleID: approved.identifier)
+            var moved: [String] = [], kept: [String] = []
+            for item in review.leftovers where selectedLeftoverIDs.contains(item.id) {
+                do {
+                    try Task.checkCancellation()
+                    let target = inspector.target(for: item.kind)
+                    guard item.path.utf8.elementsEqual(target.path.utf8),
+                          !ApplicationLeftoverInspector.excluded(item.path, by: review.excludedPaths),
+                          try inspector.matches(item) else { throw ApplicationUninstallError.changed }
+                    try await checkUnused(target, item.kind)
+                    try await requireStopped(identifier: approved.identifier, path: url.path)
+                    guard inspector.uniqueInstallation(in: roots, ignoring: nil),
+                          try inspector.matches(item) else { throw ApplicationUninstallError.changed }
+                    try Task.checkCancellation()
+                    try trash(target)
+                    guard Self.absent(target) else { throw ApplicationUninstallError.moveNotConfirmed }
+                    moved.append(item.path)
+                } catch { kept.append(item.path) }
+            }
+            return ApplicationUninstallOutcome(movedLeftoverPaths: moved, keptLeftoverPaths: kept)
         }
+    }
+
+    private static func absent(_ url: URL) -> Bool {
+        var st = stat()
+        return lstat(url.path, &st) != 0 && errno == ENOENT
+    }
+
+    private static func requireUnused(_ url: URL, kind: ApplicationLeftoverKind) async throws {
+        // Limit the query to the selected file/tree. lsof uses status 1 and no output
+        // for a clean no-match; a PID, warning, permission failure or timeout vetoes the move.
+        let args = ["-n", "-P", "-Fp"] + (kind == .preferences ? [url.path] : ["+D", url.path])
+        let output = try await CleanupService().inspectionOutput("/usr/sbin/lsof", args, timeout: 15, acceptedExitStatuses: [0, 1])
+        guard output.isEmpty else { throw ApplicationUninstallError.verificationFailed }
     }
 
     private func inspect(_ candidate: CleanupCandidate, reviewing approved: BundleIdentity?) async throws -> (URL, BundleIdentity) {
@@ -113,19 +192,23 @@ public struct ApplicationUninstaller: ApplicationUninstalling {
         try checkSigning(url)
         let bytes = try await Self.measuredBytes(url)
         guard bytes == fp.bytes else { throw ApplicationUninstallError.changed }
-        let processes = try await runningApps()
-        let target = path.lowercased()
-        for process in processes {
-            if process.bundleIdentifier?.caseInsensitiveCompare(before.identifier) == .orderedSame { throw ApplicationUninstallError.running }
-            if let processPath = process.path?.lowercased(), processPath == target || processPath.hasPrefix(target + "/") {
-                throw ApplicationUninstallError.running
-            }
-        }
+        try await requireStopped(identifier: before.identifier, path: path)
         try Task.checkCancellation()
         // The size and process checks can take time. Repeat the cheap filesystem checks
         // after their final suspension, as close to the native, path-based Trash call as possible.
         guard try BundleIdentity(url, audit: fp) == before else { throw ApplicationUninstallError.changed }
         return (url, before)
+    }
+
+    private func requireStopped(identifier: String, path: String) async throws {
+        let processes = try await runningApps()
+        let target = path.lowercased()
+        for process in processes {
+            if process.bundleIdentifier?.caseInsensitiveCompare(identifier) == .orderedSame { throw ApplicationUninstallError.running }
+            if let processPath = process.path?.lowercased(), processPath == target || processPath.hasPrefix(target + "/") {
+                throw ApplicationUninstallError.running
+            }
+        }
     }
 
     /// Match the scanner's allocated-byte measurement, not a logical FileManager-enumerated size.

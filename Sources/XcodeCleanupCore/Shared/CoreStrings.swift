@@ -10,6 +10,7 @@ import Foundation
 enum CoreStrings {
     static let invalidProjectPolicies = "Saved project rules are invalid. Reset the affected rules in Project Budgets before scanning. Other preferences are preserved."
     enum ApplicationUninstall {
+        static let moveNotConfirmed = "The app’s move to Trash could not be confirmed. No leftover moves were attempted."
         static let ineligible = "Only a directly installed, independently removable app from the current scan can be moved to Trash."
         static let changed = "This app no longer matches the scan or review. Scan again before moving it to Trash."
         static let protected = "Mac Cleanup cannot uninstall Apple apps, itself, or apps that need their vendor’s uninstaller."

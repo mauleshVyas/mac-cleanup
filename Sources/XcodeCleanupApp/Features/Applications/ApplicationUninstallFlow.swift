@@ -13,6 +13,17 @@ struct ReviewedApplication: Identifiable {
     let bundle: ApplicationUninstallReview
 }
 
+struct AppUninstallReceipt {
+    let name: String
+    let outcome: ApplicationUninstallOutcome
+
+    var summary: String {
+        let selected = outcome.movedLeftoverPaths.count + outcome.keptLeftoverPaths.count
+        return selected == 0 ? AppStrings.uninstalled(name)
+            : AppStrings.uninstallSummary(name, moved: outcome.movedLeftoverPaths.count, selected: selected)
+    }
+}
+
 extension CleanupModel {
     // Showing a button is not permission to move anything. Core inspects the
     // actual app twice, including its running state just before the Trash move.
@@ -34,12 +45,20 @@ extension CleanupModel {
         guard !isWorking, !isPresentingPrompt, let auditURL = auditSession?.auditURL,
               matchesApp(candidate, auditURL: auditURL) else { return }
         isWorking = true
-        defer { isWorking = false }
+        let previousStatus = statusMessage
+        let checking = AppStrings.checkingAppFiles(candidate.label)
+        statusMessage = checking
+        defer {
+            isWorking = false
+            if statusMessage == checking { statusMessage = previousStatus }
+        }
         do {
-            let bundle = try await uninstaller.review(candidate)
+            let bundle = try await uninstaller.review(candidate, excludedPaths: preferences.normalized.excludedPaths)
             guard !isPresentingPrompt, matchesApp(candidate, auditURL: auditURL) else { return }
             guard bundle.id == candidate.id, bundle.path == candidate.path, bundle.bytes == candidate.bytes,
-                  bundle.bundleIdentifier == candidate.identifier else {
+                  bundle.bundleIdentifier == candidate.identifier,
+                  Set(bundle.leftovers.map(\.id)).count == bundle.leftovers.count,
+                  !bundle.leftovers.contains(where: { preferences.excludes(path: $0.path) }) else {
                 showProblem(AppStrings.appChanged)
                 return
             }
@@ -47,18 +66,23 @@ extension CleanupModel {
         } catch { showProblem(error.localizedDescription) }
     }
 
-    func confirmUninstall(_ request: ReviewedApplication) async {
-        guard !isWorking, presentedUninstall?.id == request.id else { return }
+    func confirmUninstall(_ presented: ReviewedApplication, selectedLeftoverIDs: Set<String> = []) async {
+        guard !isWorking, let request = presentedUninstall, request.id == presented.id else { return }
         presentedUninstall = nil
         guard matchesApp(request.candidate, auditURL: request.auditURL) else {
             showProblem(AppStrings.freshScanRequired)
             return
         }
+        let allowed = request.bundle.leftovers.filter { !preferences.excludes(path: $0.path) }
+        guard selectedLeftoverIDs.isSubset(of: Set(allowed.map(\.id))) else {
+            showProblem(AppStrings.unrelatedAppFiles)
+            return
+        }
         isWorking = true
-        uninstallMessage = nil
+        uninstallReceipt = nil
         do {
-            try await uninstaller.moveToTrash(request.bundle)
-            uninstallMessage = AppStrings.uninstalled(request.bundle.name)
+            let outcome = try await uninstaller.moveToTrash(request.bundle, selectedLeftoverIDs: selectedLeftoverIDs)
+            uninstallReceipt = .init(name: request.bundle.name, outcome: outcome)
         } catch { showProblem(error.localizedDescription) }
         invalidateAfterAppMove()
         isWorking = false

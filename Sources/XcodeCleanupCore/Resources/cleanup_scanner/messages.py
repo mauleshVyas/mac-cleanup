@@ -6,7 +6,7 @@ class PolicyMessages:
 
     INSTALLED_APPS = "Installed applications"
     APP_INSPECTION = "Not part of automatic cleanup. Uninstall reviews one application bundle at a time."
-    APP_DATA_RETAINED = "Documents, settings, support files and separately installed helpers are not removed."
+    APP_DATA_RETAINED = "Related Library files are optional in the uninstall review. Unchecked files and separately installed helpers are not moved."
     APP_REINSTALL = "Using the app again may require a download or a license."
     SCHEDULED_DEFERRED = "Scheduled check deferred: developer tools are active or their state could not be verified."
     EXCLUDED_FOLDER = "The candidate overlaps an excluded folder."

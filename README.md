@@ -8,10 +8,16 @@ engine remains the foundation; version 2 expands it to the rest of the Mac.
 For contributors: [Architecture and code ownership](ARCHITECTURE.md) explains
 where a feature belongs, which layer can perform cleanup, and how to verify a change.
 
+### What changed in 2.11.0
+
+**Applications → Uninstall…** now lists optional related files before anything moves. Each checkbox starts off. Choose a cache, preferences file, or Application Support folder by its exact path and size. The confirmation names how many related items will move with the app. Cancel discards the selection.
+
+The review checks direct bundle-ID matches in the current user’s Library. It does not guess based on an app’s display name, search shared vendor folders, or remove sandbox containers. If you want to keep settings or saved work, leave Preferences and Application Support unchecked. Once the app moves, **Selected file results** shows which selected paths moved to Finder’s Trash and which did not. Moving to Trash does not itself free disk space.
+
 ### What changed in 2.10.0
 
 - **Applications → Uninstall…** reviews one app from `/Applications` or `~/Applications`. Check its exact path and bundle identifier, then choose **Move App to Trash**. Cancel leaves it in place. Small apps are included. No app is selected by Quick Cleanup or Select All.
-- Only the bundle moves. Documents, settings, support files and separately installed helpers stay in place. To recover the app, open Finder’s Trash. Mac Cleanup does not permanently delete app bundles or request administrator privileges. Use the vendor’s uninstaller for apps with privileged helpers or system extensions. Running, changed, Apple and Mac Cleanup bundles are protected.
+- In the original uninstall flow, only the bundle moved; this remains the default. To recover the app, open Finder’s Trash. Mac Cleanup does not permanently delete app bundles or request administrator privileges. Use the vendor’s uninstaller for apps with privileged helpers or system extensions. Running, changed, Apple and Mac Cleanup bundles are protected.
 - After a move to Trash or permanent deletion, the old list clears and a new scan starts automatically. You can close the receipt while it runs. A pending permanent-delete confirmation comes first; cancelling it still refreshes the list without deleting anything from Trash.
 - If cleanup skipped a busy, rebuildable file, choose **Notify When Ready** on its receipt. Watches expire after seven days. An idle scheduled scan can send one alert; opening it rechecks the item and shows a new review. Cancel a watch in **Settings → Notifications**.
 - **System Data** lists the largest measured locations and separates missing readings from real zeros. The sizes aren't Apple's System Data total or an estimate of what you can reclaim.
@@ -135,7 +141,7 @@ The native SwiftUI app uses a resizable macOS sidebar:
   and old installer data.
 - **Logs** — app, Xcode, simulator, MCP, and Codex diagnostics with active-writer
   protection.
-- **Applications** — review an eligible standalone app for a bundle-only move to Finder’s Trash.
+- **Applications** — review one standalone app for a move to Finder’s Trash. Related Library items are optional and start unchecked.
 - **Large Files / System Data** — size-first inspection with
   Finder reveal; personal/app-owned data remains report-only.
 - **Protected** — every measured preserve-class item in one place.

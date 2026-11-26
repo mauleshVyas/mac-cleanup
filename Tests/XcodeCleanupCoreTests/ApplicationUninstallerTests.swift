@@ -135,6 +135,153 @@ struct ApplicationUninstallerTests {
         #expect(FileManager.default.fileExists(atPath: f.app.path))
     }
 
+    @Test func onlyExactLibraryItemsAreOfferedAndOnlySelectionsAreMoved() async throws {
+        let f = try Fixture(); defer { f.dispose() }
+        let cache = try f.leftover("Caches/example.fixture", directory: true)
+        let prefs = try f.leftover("Preferences/example.fixture.plist")
+        let support = try f.leftover("Application Support/example.fixture", directory: true)
+        let untouched = try ["Caches/example.fixture.beta", "Caches/Fixture", "Preferences/example.fixture.plist.bak",
+                             "Application Support/Fixture", "Group Containers/example.fixture", "Containers/example.fixture",
+                             "Logs/example.fixture"].map { try f.leftover($0, directory: true) }
+        let service = f.service(trash: { try f.simulateTrash($0) })
+        let review = try await service.review(f.candidate(), excludedPaths: [])
+        #expect(!review.leftoverScanIncomplete)
+        #expect(review.leftovers.map(\.path) == [cache.path, prefs.path, support.path])
+        #expect(review.leftovers.map(\.kind) == [.cache, .preferences, .support])
+        #expect(review.leftovers.allSatisfy { $0.bytes > 0 })
+        let result = try await service.moveToTrash(review, selectedLeftoverIDs: [prefs.path, cache.path])
+        #expect(result.movedLeftoverPaths == [cache.path, prefs.path])
+        #expect(result.keptLeftoverPaths.isEmpty)
+        #expect(([support] + untouched).allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        #expect(FileManager.default.fileExists(atPath: f.destination.path))
+    }
+
+    @Test func bundleOnlyLeavesEveryReviewedPathInPlace() async throws {
+        let f = try Fixture(); defer { f.dispose() }
+        let support = try f.leftover("Application Support/example.fixture", directory: true)
+        let service = f.service(trash: { try f.simulateTrash($0) })
+        let review = try await service.review(f.candidate())
+        #expect(review.leftovers.map(\.path) == [support.path])
+        try await service.moveToTrash(review)
+        #expect(FileManager.default.fileExists(atPath: support.path))
+    }
+
+    @Test(arguments: ["leaf", "parent", "descendant", "case-fold"])
+    func overlappingExclusionsNeverOfferTheContainingItem(_ scope: String) async throws {
+        let f = try Fixture(); defer { f.dispose() }
+        let support = try f.leftover("Application Support/example.fixture", directory: true)
+        let exclusion: String
+        switch scope {
+        case "parent": exclusion = support.deletingLastPathComponent().path
+        case "descendant": exclusion = support.appendingPathComponent("user-data").path
+        case "case-fold": exclusion = support.path.uppercased()
+        default: exclusion = support.path
+        }
+        let review = try await f.service().review(f.candidate(), excludedPaths: [exclusion])
+        #expect(review.leftovers.isEmpty)
+        #expect(!review.leftoverScanIncomplete)
+    }
+
+    @Test(arguments: ["linked child", "linked target", "hardlinked file", "alias", "redirected category", "inaccessible"])
+    func redirectsAndIncompleteTreesStayOutOfReview(_ condition: String) async throws {
+        let f = try Fixture(); defer { f.dispose() }
+        let target = try f.leftover("Caches/example.fixture", directory: true)
+        let fm = FileManager.default
+        let external = f.base.appendingPathComponent("Outside")
+        try Data("preserve".utf8).write(to: external)
+        let child = target.appendingPathComponent("other")
+        switch condition {
+        case "linked child": try fm.createSymbolicLink(at: child, withDestinationURL: external)
+        case "linked target", "redirected category":
+            let redirect = condition == "linked target" ? target : target.deletingLastPathComponent()
+            let elsewhere = f.base.appendingPathComponent("Unrelated")
+            try fm.moveItem(at: redirect, to: elsewhere)
+            try fm.createSymbolicLink(at: redirect, withDestinationURL: elsewhere)
+        case "hardlinked file": try fm.linkItem(at: external, to: child)
+        case "alias":
+            let data = try external.bookmarkData(options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil)
+            try URL.writeBookmarkData(data, to: child)
+        case "inaccessible": try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: target.path)
+        default: Issue.record("Unexpected case")
+        }
+        defer { if condition == "inaccessible" { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: target.path) } }
+        let review = try await f.service().review(f.candidate())
+        #expect(review.leftovers.isEmpty)
+        #expect(review.leftoverScanIncomplete)
+        #expect(try Data(contentsOf: external) == Data("preserve".utf8))
+    }
+
+    @Test(arguments: ["replaced", "modified child", "blocked move", "open file", "helper started", "not moved"])
+    func oneUnsafeSelectionNeverHidesBundleSuccess(_ change: String) async throws {
+        let f = try Fixture(); defer { f.dispose() }
+        let cache = try f.leftover("Caches/example.fixture", directory: true)
+        let prefs = try f.leftover("Preferences/example.fixture.plist")
+        let service = f.service(running: {
+            if change == "helper started", FileManager.default.fileExists(atPath: f.destination.path) {
+                return [.init(bundleIdentifier: "example.fixture", path: nil)]
+            }
+            return []
+        }, checkUnused: { url, _ in
+            if change == "open file", url.path == cache.path { throw POSIXError(.EBUSY) }
+        }, trash: { url in
+            if url.path == cache.path {
+                if change == "blocked move" { throw POSIXError(.EACCES) }
+                if change == "not moved" { return }
+            }
+            try f.simulateTrash(url)
+        })
+        let reviewed = try await service.review(f.candidate())
+        if change == "replaced" {
+            try FileManager.default.moveItem(at: cache, to: f.base.appendingPathComponent("Original"))
+            _ = try f.leftover("Caches/example.fixture", directory: true)
+        } else if change == "modified child" {
+            try Data("replacement".utf8).write(to: cache.appendingPathComponent("data"))
+        }
+        let result = try await service.moveToTrash(reviewed, selectedLeftoverIDs: [cache.path, prefs.path])
+        #expect(result.keptLeftoverPaths == (change == "helper started" ? [cache.path, prefs.path] : [cache.path]))
+        #expect(result.movedLeftoverPaths == (change == "helper started" ? [] : [prefs.path]))
+        #expect(FileManager.default.fileExists(atPath: cache.path))
+        #expect(FileManager.default.fileExists(atPath: f.destination.path))
+    }
+
+    @Test(arguments: ["before review", "after review"])
+    func duplicateInstallationsProtectSharedData(_ when: String) async throws {
+        let f = try Fixture(); defer { f.dispose() }
+        let cache = try f.leftover("Caches/example.fixture", directory: true)
+        let otherRoot = f.base.appendingPathComponent("OtherApplications")
+        try FileManager.default.createDirectory(at: otherRoot, withIntermediateDirectories: true)
+        let duplicate = otherRoot.appendingPathComponent("Renamed Copy.app")
+        let service = f.service(roots: [f.root, otherRoot], trash: { try f.simulateTrash($0) })
+        if when == "before review" { try FileManager.default.copyItem(at: f.app, to: duplicate) }
+        let review = try await service.review(f.candidate())
+        if when == "before review" {
+            #expect(review.leftovers.isEmpty && review.leftoverScanIncomplete)
+            try await service.moveToTrash(review)
+        } else {
+            #expect(review.leftovers.map(\.path) == [cache.path])
+            try FileManager.default.copyItem(at: f.app, to: duplicate)
+            let result = try await service.moveToTrash(review, selectedLeftoverIDs: [cache.path])
+            #expect(result.keptLeftoverPaths == [cache.path] && result.movedLeftoverPaths.isEmpty)
+        }
+        #expect(FileManager.default.fileExists(atPath: cache.path))
+        #expect(FileManager.default.fileExists(atPath: duplicate.path))
+    }
+
+    @Test(arguments: ["denied", "not moved", "unreviewed selection"])
+    func noLeftoverOperationBeforeConfirmedBundleMove(_ condition: String) async throws {
+        let f = try Fixture(); defer { f.dispose() }
+        let prefs = try f.leftover("Preferences/example.fixture.plist")
+        let service = f.service(checkUnused: { _, _ in Issue.record("Unexpected leftover inspection") }, trash: { url in
+            #expect(condition != "unreviewed selection" && url.path == f.app.path)
+            if condition == "denied" { throw POSIXError(.EACCES) }
+        })
+        let review = try await service.review(f.candidate())
+        let ids: Set<String> = condition == "unreviewed selection" ? [f.base.path] : [prefs.path]
+        await #expect(throws: (any Error).self) { try await service.moveToTrash(review, selectedLeftoverIDs: ids) }
+        #expect(FileManager.default.fileExists(atPath: prefs.path))
+        #expect(FileManager.default.fileExists(atPath: f.app.path))
+    }
+
     #if DEBUG
     @Test func neverUsesMockReviewForLiveMove() async throws {
         let f = try Fixture(); defer { f.dispose() }
@@ -155,6 +302,7 @@ private struct Fixture: Sendable {
     var root: URL { base.appendingPathComponent("Applications") }
     var app: URL { root.appendingPathComponent("Fixture.app") }
     var destination: URL { base.appendingPathComponent("Moved.app") }
+    var library: URL { base.appendingPathComponent("Library") }
     var executable: URL { app.appendingPathComponent("Contents/MacOS/Fixture") }
     var info: URL { app.appendingPathComponent("Contents/Info.plist") }
 
@@ -167,6 +315,19 @@ private struct Fixture: Sendable {
         try writeInfo()
         try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+    }
+
+    func leftover(_ relative: String, directory: Bool = false) throws -> URL {
+        let target = library.appendingPathComponent(relative)
+        let file = directory ? target.appendingPathComponent("data") : target
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 42, count: 4096).write(to: file)
+        return target
+    }
+
+    func simulateTrash(_ url: URL) throws {
+        let to = url.path == app.path ? destination : base.appendingPathComponent("Moved-" + url.deletingLastPathComponent().lastPathComponent)
+        try FileManager.default.moveItem(at: url, to: to)
     }
 
     func writeInfo(id: String = "example.fixture", type: String = "APPL", exec: String = "Fixture", privileged: Bool = false) throws {
@@ -188,8 +349,10 @@ private struct Fixture: Sendable {
     }
 
     func service(roots: [URL]? = nil, running: @escaping @Sendable () async throws -> [ApplicationUninstaller.RunningApp] = { [] },
+                 checkUnused: @escaping @Sendable (URL, ApplicationLeftoverKind) async throws -> Void = { _, _ in },
                  signing: @escaping @Sendable (URL) throws -> Void = { try ApplicationUninstaller.requireNonAppleCode($0) },
                  trash: @escaping @Sendable (URL) throws -> Void = { _ in Issue.record("Unexpected move") }) -> ApplicationUninstaller {
-        ApplicationUninstaller(roots: roots ?? [root], runningApps: running, checkSigning: signing, trash: trash)
+        ApplicationUninstaller(roots: roots ?? [root], library: library, runningApps: running, checkUnused: checkUnused,
+                               checkSigning: signing, trash: trash)
     }
 }

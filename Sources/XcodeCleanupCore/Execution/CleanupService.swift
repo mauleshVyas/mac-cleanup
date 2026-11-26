@@ -72,10 +72,10 @@ public struct CleanupService: Sendable {
     }
 
     /// Keep Quit from interrupting another explicitly confirmed, native move operation.
-    static func withMutationGuard(_ operation: () async throws -> Void) async rethrows {
+    static func withMutationGuard<T>(_ operation: () async throws -> T) async rethrows -> T {
         CleanupProcessRegistry.shared.beginMutation()
         defer { CleanupProcessRegistry.shared.endMutation() }
-        try await operation()
+        return try await operation()
     }
 
     public func audit(
@@ -521,8 +521,10 @@ public struct CleanupService: Sendable {
     }
 
     /// Runs a read-only system inspection using the same bounded process lifetime as restore.
-    func inspectionOutput(_ executable: String, _ arguments: [String], timeout: TimeInterval) async throws -> String {
-        try await runProcess(executableURL: URL(fileURLWithPath: executable), arguments: arguments, inspectionTimeout: timeout)
+    func inspectionOutput(_ executable: String, _ arguments: [String], timeout: TimeInterval,
+                          acceptedExitStatuses: Set<Int32> = [0]) async throws -> String {
+        try await runProcess(executableURL: URL(fileURLWithPath: executable), arguments: arguments,
+                             acceptedExitStatuses: acceptedExitStatuses, inspectionTimeout: timeout)
     }
 
     private func runProcess(
@@ -555,10 +557,7 @@ public struct CleanupService: Sendable {
                 protectsTermination: protectsTermination
             )
             defer { CleanupProcessRegistry.shared.remove(process) }
-            let output = String(
-                data: messages.fileHandleForReading.readDataToEndOfFile(),
-                encoding: .utf8
-            ) ?? ""
+            let output = String(decoding: messages.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             process.waitUntilExit()
             guard acceptedExitStatuses.contains(process.terminationStatus) else {
                 let message = output.trimmingCharacters(in: .whitespacesAndNewlines)
