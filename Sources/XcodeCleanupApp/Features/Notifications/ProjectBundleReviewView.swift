@@ -58,7 +58,7 @@ private struct ProjectBundleChecklist: View {
                             if checked { unchecked.remove(item.id) } else { unchecked.insert(item.id) }
                         })) {
                             LabeledContent(URL(fileURLWithPath: item.path ?? item.label).lastPathComponent,
-                                           value: StorageFormat.bytes(item.bytes))
+                                           value: StorageFormat.preciseBytes(item.bytes))
                         }
                         .toggleStyle(.checkbox)
                     }
@@ -74,7 +74,7 @@ private struct ProjectBundleChecklist: View {
                     }
                 }
             }
-            Button(AppStrings.reviewChosenBundles(selection.count, StorageFormat.bytes(bytes))) {
+            Button(AppStrings.reviewChosenBundles(selection.count, StorageFormat.preciseBytes(bytes))) {
                 review(Set(selection.map(\.id)))
             }
             .buttonStyle(.borderedProminent)

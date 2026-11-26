@@ -20,6 +20,9 @@ extension AppStrings {
     static let unverifiedBundle = "The scan could not verify that this bundle is eligible."
     static let previewTrashFootnote = "Moving bundles to Trash changes this workspace’s size. It does not free disk space."
     static let inconsistentBundleEstimate = "Workspace estimate unavailable: the selected sizes exceed the measured total."
+    static let budgetLegendStays = "Stays"
+    static func budgetLegendSelection(_ size: String) -> String { "Selected for Trash · \(size)" }
+    static func budgetLegendLimit(_ size: String) -> String { "Budget · \(size)" }
     static func projectedWorkspace(_ size: String, balance: WorkspaceBudgetProjection.Balance) -> String {
         let status: String
         switch balance {
@@ -39,8 +42,8 @@ extension AppStrings {
         default: unverifiedBundle
         }
     }
-    static func projectBundleSummary(_ provider: String, used: String, budget: String) -> String {
-        "\(provider) · \(used) measured · \(budget) budget"
+    static func projectBundleSummary(_ provider: String, used: String) -> String {
+        "\(provider) · \(used) measured"
     }
     static func reviewChosenBundles(_ count: Int, _ size: String) -> String {
         count == 1 ? "Review 1 Bundle (\(size))…" : "Review \(count) Bundles (\(size))…"

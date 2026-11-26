@@ -49,7 +49,7 @@ enum CleanupDestination: String, CaseIterable, Identifiable {
         case .smartCleanup: "sparkles"
         case .developer: "hammer"
         case .projectBundles: "shippingbox"
-        case .caches: "shippingbox"
+        case .caches: "tray.full"
         case .logs: "doc.text.magnifyingglass"
         case .largeFiles: "doc.badge.ellipsis"
         case .applications: "square.grid.2x2"

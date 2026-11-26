@@ -20,6 +20,12 @@ private actor CaptureAlerts: StorageNotificationDelivery {
 
 @MainActor
 struct BudgetAlertTests {
+    @Test func cacheAndBundleSidebarSymbolsAreDistinctAndAvailable() {
+        #expect(CleanupDestination.caches.systemImage != CleanupDestination.projectBundles.systemImage)
+        #expect(NSImage(systemSymbolName: CleanupDestination.caches.systemImage, accessibilityDescription: nil) != nil)
+        #expect(NSImage(systemSymbolName: CleanupDestination.projectBundles.systemImage, accessibilityDescription: nil) != nil)
+    }
+
     @Test(arguments: [
         (12, 8, 5, 7, .under(1)), (12, 8, 3, 9, .over(1)), (12, 8, 4, 8, .atBudget),
         (12, 8, 0, 12, .over(4)), (0, 8, 0, 0, .under(8)), (7, 8, 7, 0, .under(8)),
