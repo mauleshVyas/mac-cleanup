@@ -14,9 +14,19 @@ func string(_ e: AXUIElement, _ key: String) -> String { attr(e, key) as? String
 func label(_ e: AXUIElement) -> String {
     [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].map { string(e, $0 as String) }.joined(separator: " ")
 }
-func flatten(_ roots: [AXUIElement], depth: Int = 0) -> [AXUIElement] {
-    guard depth < 24 else { return [] }
-    return roots.flatMap { [$0] + flatten(attr($0, kAXChildrenAttribute) as? [AXUIElement] ?? [], depth: depth + 1) }
+func flatten(_ roots: [AXUIElement]) -> [AXUIElement] {
+    // AX is a graph. In particular the Window menu can lead back to itself.
+    // These checks inspect window content, never menus or menu-bar descendants.
+    var seen = Set<AXUIElement>(), result: [AXUIElement] = []
+    func visit(_ e: AXUIElement, depth: Int) {
+        guard depth < 24, seen.count < 1800, seen.insert(e).inserted else { return }
+        let role = string(e, kAXRoleAttribute)
+        guard !["AXMenuBar", "AXMenuBarItem", "AXMenu", "AXMenuItem"].contains(role) else { return }
+        result.append(e)
+        for child in attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] { visit(child, depth: depth + 1) }
+    }
+    for root in roots { visit(root, depth: 0) }
+    return result
 }
 func until(_ test: () -> AXUIElement?, _ message: String) throws -> AXUIElement {
     let end = Date().addingTimeInterval(5)
@@ -99,6 +109,25 @@ func run() throws {
         return
     }
     let trashReceipt = CommandLine.arguments.contains("--receipt-trash")
+    if CommandLine.arguments.contains("--planner") {
+        if find("AXWindow", "Overview") == nil {
+            if find("AXButton", "Open Mac Cleanup") == nil { try press(extras()) }
+            try press(get("AXButton", "Open Mac Cleanup"))
+            _ = try get("AXWindow", "Overview")
+        }
+        let disclosure = try until({ windows().first { label($0).contains("Plan for a free-space target")
+            && ["AXDisclosureTriangle", "AXButton"].contains(string($0, kAXRoleAttribute)) } }, "Missing space planner")
+        if find("AXStaticText", "Additional available space needed: 1 GB") == nil { try press(disclosure) }
+        _ = try get("AXStaticText", "Additional available space needed: 1 GB")
+        _ = try get("AXStaticText", "this plan falls short")
+        try press(get("AXButton", "Review Suggested Items"))
+        let review = flatten([try get("AXSheet", "")]).map(label).joined(separator: "\n")
+        try expect(review.contains("/private/tmp/mac-cleanup-preview/cache") && !review.contains("/private/tmp/mac-cleanup-preview/protected"),
+                   "Planner included the wrong paths")
+        try press(get("AXButton", "Cancel"))
+        print("PASS: target shortfall, insufficient estimate and recoverable-only review cancellation")
+        return
+    }
     if CommandLine.arguments.contains("--workspace-growth") {
         _ = try get("AXStaticText", "size change since the first scan after cleanup: +6 MB")
         _ = try until({ windows().first { label($0).contains("2 measured increases") } }, "Missing growth count")

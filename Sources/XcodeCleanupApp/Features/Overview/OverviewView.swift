@@ -20,6 +20,7 @@ struct OverviewView: View {
             VStack(alignment: .leading, spacing: 24) {
                 hero
                 metrics
+                FreeSpacePlannerView(model: model)
 
                 GroupBox(AppStrings.scheduledChecks) {
                     ScheduleStatusView(model: model)

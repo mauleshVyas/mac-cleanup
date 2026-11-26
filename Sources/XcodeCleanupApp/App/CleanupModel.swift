@@ -27,6 +27,7 @@ final class CleanupModel {
     private var rescanOnReceiptDismissal = false
     var lastOutcomeMessage: String?
     let storage: MenuBarStorage
+    let plannerVolumeDevice: UInt64?
     var preferences: CleanupPreferences {
         didSet { preferencesDidChange(from: oldValue) }
     }
@@ -92,9 +93,10 @@ final class CleanupModel {
     init(defaults: UserDefaults = .standard, service: any CleanupOperations = CleanupService(),
          notificationDelivery: any StorageNotificationDelivery = SystemStorageNotificationDelivery(),
          loadPersistedData: Bool = true, startMonitoring: Bool = true, storage: MenuBarStorage? = nil,
-         stagedStoreURL: URL? = nil,
+         stagedStoreURL: URL? = nil, plannerVolumeDevice: UInt64? = VolumeCapacity.deviceNumber(),
          inspectStaged: @escaping @Sendable (StagedTrashItem) -> StagedItemPresence = { CleanupService.stagedPresence(of: $0) }) {
         stagedInventory = StagedPresenceInventory(inspect: inspectStaged)
+        self.plannerVolumeDevice = plannerVolumeDevice
         self.defaults = defaults
         self.stagedStoreURL = stagedStoreURL ?? (loadPersistedData ? StagedTrashStore.storeURL : nil)
         self.service = service
@@ -399,6 +401,7 @@ final class CleanupModel {
             let targets = selectedCandidates
             return Set(targets.map(\.id)) == selectedIDs ? targets : []
         case .row: return candidates.filter { $0.id == review.candidates.first?.id }
+        case .spaceGoal(let target): return freeSpacePlan(target: target).suggested
         case .recovered:
             let byID = Dictionary(grouping: candidates, by: \.id)
             return review.candidates.compactMap { row in
@@ -416,6 +419,7 @@ final class CleanupModel {
     }
 
     func applyReviewedSelection(_ review: CleanupReview, allowIrreversible: Bool) -> Bool {
+        if case .spaceGoal = review.scope, presentedReview?.id == review.id { storage.refresh() }
         guard !isWorking, stagedHistoryError == nil, isDiscoveryCurrent, presentedReview?.id == review.id, let auditSession,
               let ids = review.approvedIDs(
                 auditURL: auditSession.auditURL,
@@ -623,6 +627,8 @@ final class CleanupModel {
 
     func rememberUnfinished(report: CleanupRunReport, review: CleanupReview, result: ApplyResult,
                             payload: AuditPayload, policy: CleanupPreferences, project: String?) {
+        // A capacity-driven plan must recalculate its target rather than resurrect old suggestions.
+        if case .spaceGoal = review.scope { retryContext = nil; return }
         retryContext = CleanupRetrySelection(approved: review.candidates, result: result).map {
             RetryReviewContext(reportID: report.id, previousAudit: review.auditURL,
                                home: payload.home, host: payload.host, policy: policy,

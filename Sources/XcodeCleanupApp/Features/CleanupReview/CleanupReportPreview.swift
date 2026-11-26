@@ -17,16 +17,19 @@ enum CleanupReportPreview {
         guard let defaults = UserDefaults(suiteName: suite) else { throw PreviewError.disabled }
         defaults.removePersistentDomain(forName: suite)
         let budget = mode == "budget-alert" || mode == "workspace-growth"
-        let service = try PreviewOperations(selection: mode == "selection" || mode == "retry-review", budget: budget)
+        let service = try PreviewOperations(selection: ["selection", "retry-review", "planner"].contains(mode), budget: budget)
         let model = CleanupModel(defaults: defaults, service: service, notificationDelivery: PreviewNotifications(),
                                  loadPersistedData: false, startMonitoring: false,
                                  storage: MenuBarStorage(capacityReader: {
-                                     mode == "growth" ? (nil, nil) : (20 * 1024 * 1024 * 1024, 100 * 1024 * 1024 * 1024)
-                                 }), inspectStaged: { item in
+                                     mode == "growth" ? (nil, nil) : (UInt64(mode == "planner" ? 14 : 20) * 1_073_741_824, 100 * 1_073_741_824)
+                                 }), plannerVolumeDevice: 1, inspectStaged: { item in
                                      guard mode == "staged-presence" else { return .present }
                                      return item.candidateID == "gone" ? .missing : (item.candidateID == "unknown" ? .unverified : .present)
                                  })
-        if mode == "retry-review" {
+        if mode == "planner" {
+            model.scan()
+            return model
+        } else if mode == "retry-review" {
             let original = service.session.payload.candidates.filter(\.isRecommended)
             guard let review = CleanupReview(auditURL: URL(fileURLWithPath: "/fixture/previous-audit.json"), candidates: original),
                   let first = original.first, let last = original.last, first.id != last.id else { throw PreviewError.disabled }

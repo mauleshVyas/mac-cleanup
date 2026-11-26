@@ -16,12 +16,13 @@ struct ContextualCleanupTests {
         let domain = UUID().uuidString
         let service: FakeCleanup
         let model: CleanupModel
-        init() async throws {
+        init(useCacheIDs: Bool = false, capacity: @escaping () -> (UInt64?, UInt64?) = { (100, 1000) }) async throws {
             defaults = try #require(UserDefaults(suiteName: domain))
             let inputs = [("a", "trash-path", "regenerable"), ("b", "trash-path", "regenerable"),
                           ("sim", "simctl-delete-device", "destructive"), ("protected", "report-only", "preserve")]
             let rows: [[String: Any]] = inputs.enumerated().map { index, input in
-                ["id": input.0, "category": "cache", "label": input.0, "path": "/fixture/" + input.0,
+                ["id": useCacheIDs && input.2 == "regenerable" ? "cache:" + input.0 : input.0,
+                 "category": "cache", "label": input.0, "path": "/fixture/" + input.0,
                  "action": input.1, "risk": input.2, "reason": "fixture", "regeneration_cost": "fixture", "evidence": [],
                  "bytes": 7, "fingerprint": ["device": 1, "inode": index + 1, "uid": 501, "modified_ns": 42, "bytes": 7]]
             }
@@ -30,7 +31,7 @@ struct ContextualCleanupTests {
                 "candidate_bytes": 28, "actionable_bytes": 21, "bytes_by_risk": [:], "candidates": rows
             ]))
             model = CleanupModel(defaults: defaults, service: service, loadPersistedData: false, startMonitoring: false,
-                                 storage: MenuBarStorage(capacityReader: { (100, 1000) }), inspectStaged: { _ in .present })
+                                 storage: MenuBarStorage(capacityReader: capacity), plannerVolumeDevice: 1, inspectStaged: { _ in .present })
             model.scan()
             await model.scanTask?.value
         }
@@ -66,6 +67,21 @@ struct ContextualCleanupTests {
         model.presentCandidateAction(on: try f.item("sim"))
         let mixed = try #require(model.presentedReview)
         #expect(mixed.approvedIDs(auditURL: mixed.auditURL, candidates: mixed.candidates, allowIrreversible: false) == nil)
+        #expect(await f.service.appliedIDs.isEmpty)
+    }
+
+    @Test func meetingSpaceGoalAfterReviewCannotMoveThePreviousPlan() async throws {
+        var free: UInt64 = 100
+        let f = try await Fixture(useCacheIDs: true, capacity: { (free, 1000) }); defer { f.close() }
+        f.model.selectedIDs = ["sim"]
+        let plan = f.model.freeSpacePlan(target: 106)
+        try #require(plan.suggested.count == 1)
+        f.model.reviewSpacePlan(target: 106, shown: plan.suggested)
+        let review = try #require(f.model.presentedReview)
+        #expect(review.scope == .spaceGoal(106) && review.candidates == plan.suggested)
+        free = 107
+        #expect(!f.model.applyReviewedSelection(review, allowIrreversible: false))
+        #expect(!f.model.isCurrent(review) && f.model.selectedIDs == ["sim"])
         #expect(await f.service.appliedIDs.isEmpty)
     }
 

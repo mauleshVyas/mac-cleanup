@@ -25,7 +25,7 @@ public struct CleanupReview: Identifiable, Sendable {
     public let id = UUID()
     public let auditURL: URL
     public let candidates: [CleanupCandidate]
-    public enum Scope: Equatable, Sendable { case selection, row, recommended, projectBundles(String), recovered(previousCount: Int) }
+    public enum Scope: Equatable, Sendable { case selection, row, recommended, projectBundles(String), recovered(previousCount: Int), spaceGoal(UInt64) }
     public let scope: Scope
     public let requestsPermanentReview: Bool
     public var isRecommendedOnly: Bool { scope == .recommended }
@@ -45,6 +45,9 @@ public struct CleanupReview: Identifiable, Sendable {
         }
         if case .recovered(let count) = scope {
             guard count >= candidates.count, !requestsPermanentReview, candidates.allSatisfy(\.isRecommended) else { return nil }
+        }
+        if case .spaceGoal(let target) = scope {
+            guard target > 0, !requestsPermanentReview, candidates.allSatisfy(\.isRecommended) else { return nil }
         }
         guard !candidates.isEmpty, candidates.allSatisfy(\.isActionable),
               Set(candidates.map(\.id)).count == candidates.count,
@@ -76,6 +79,7 @@ public struct CleanupReview: Identifiable, Sendable {
               allowIrreversible || irreversibleCandidates.isEmpty else { return nil }
         if case .projectBundles = scope, allowIrreversible { return nil }
         if case .recovered = scope, allowIrreversible { return nil }
+        if case .spaceGoal = scope, allowIrreversible { return nil }
         return self.candidates.map(\.id)
     }
 }
