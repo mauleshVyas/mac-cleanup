@@ -8,6 +8,13 @@ engine remains the foundation; version 2 expands it to the rest of the Mac.
 For contributors: [Architecture and code ownership](ARCHITECTURE.md) explains
 where a feature belongs, which layer can perform cleanup, and how to verify a change.
 
+### What changed in 2.9.0
+
+- **Staged in Trash** checks each tracked item's identity. Missing and unverifiable entries stay visible but do not count toward the verified size and cannot be selected for an action.
+- After a failed cleanup, **Rescan & Review Unfinished Items…** opens a new review only for unchanged, eligible items. It cannot automatically retry the operation.
+- **What Grew → Test bundle growth** compares measured workspace sizes across scans. A gap is not zero. Open the workspace's retention settings or review its eligible bundles without mixing in another project's selection.
+- **Overview → Plan for a free-space target** takes a goal in GiB and suggests same-volume rebuildable items. Its estimate is not a promise of physical space. Every move still requires review.
+
 ### What changed in 2.8.0
 
 After a cleanup, the receipt shows what moved to Trash and how much available

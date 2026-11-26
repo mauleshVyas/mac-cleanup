@@ -178,4 +178,10 @@
 8. [ ] **Distribution on another Mac.** Exercise the existing release runbook; actual notarization requires authorized Developer ID credentials and Apple submission, and first-launch acceptance needs a second Mac. Never substitute an ad-hoc signature for that evidence.
 
 For each point: prove behavior with synthetic data, check affected accessible labels and controls, record results here and commit locally before implementing the next point. Leave the original icon, installed app, real user files and remote repo alone. If storage blocks verification, use Mac Cleanup for a measured proposal; moving files and permanently deleting them are separate approvals.
-- [ ] Document completed checkpoints, exact verification and remaining external requirements before handoff.
+- [x] Document completed checkpoints, exact verification and remaining external requirements before handoff.
+
+### First delivery: 2.9.0 (22)
+
+Points 1–4 landed in order as `0468577`, `a28f0f7`, `8a9059b` and `6eba7cc`, each after its own fixture verification. The final sweep passed 107 core Swift tests, 41 app Swift Testing tests, 6 app XCTest tests and 104 scanner tests. All four native fixture flows passed from separate launches without operating on real cleanup data. Accessibility checks used the macOS AX interface, not spoken VoiceOver.
+
+The local universal ZIP is `dist/share.wcfKGw/Mac-Cleanup-2.9.0-universal.zip`. Extracted signature, both architecture slices and their macOS 14.0 minimum, and the unchanged icon were checked. No installation, live cleanup or push. Points 5–7 remain planned. For point 8, the current keychain search found no usable Developer ID Application signing identity; notarization and an independent second-Mac first launch remain external gates.
