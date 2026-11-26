@@ -123,3 +123,16 @@
 - From the isolated native fixture, the projected workspace changed from 6 to 7 to 8 MB as the two boxes were unchecked. With neither checked, Review was disabled. Kept items exposed readable reasons but no checkboxes. With one item checked, the confirmation named its exact path; both this and the menu-bar safe review cancelled without applying changes. Repeated via a real Notification Center named action after closing the fixture window. These checks used accessibility roles and values, not spoken VoiceOver.
 - The arm64/x86_64 2.7.0 (19) archive is in `dist/share.AK1JZg/`. Both slices declare macOS 14.0 minimum. Strict signatures passed and the installed executable matched the archive. The installed 2.4.2 (14) was preserved, then atomically exchanged; 2.7.0 launched from /Applications with a window. Rollback: quit Mac Cleanup and restore the app from `dist/install-270.VhY9bN/Mac-Cleanup-2.4.2-build14-backup.zip` (extracted, compared and signature-checked). No cleanup of user data was performed.
 - Release signing is separate. The optional notarization command passed syntax, help, and argument-rejection checks. No valid Developer ID Application identity is available on this Mac: the local release is ad-hoc signed, not notarized. No submission, recipient-Mac launch, Intel runtime test or macOS 14 runtime test was performed.
+
+## Private GitHub repository
+
+- [x] Check the existing Mac Cleanup Git history for files that should stay local.
+- [x] Create the empty private GitHub repository in the signed-in account and set it as `origin`.
+- [x] Authenticate Git and publish the existing branch without rewriting its history.
+- [x] Verify the private visibility and matching remote commit, then document the repository and local setup.
+
+### Verification review
+
+- GitHub created `mauleshVyas/mac-cleanup` as a private repository without starter commits. The first push preserved all 14 existing commits. The remote default branch and local upstream are both `main`, and Git returned the same tip for both.
+- This checkout uses a dedicated SSH deploy key for this repository only. To revoke this Mac's key, use **Settings → Deploy keys → Mac Cleanup — this Mac**. Other machines should use their own GitHub credentials.
+- Only tracked files were pushed. Build products, rollback backups, real scan receipts, and local credentials remain outside the published history. Review history, ownership, and licensing separately before any public release.
