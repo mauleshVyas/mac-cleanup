@@ -187,3 +187,9 @@ For each point: prove behavior with synthetic data, check affected accessible la
 Points 1–4 landed in order as `0468577`, `a28f0f7`, `8a9059b` and `6eba7cc`, each after its own fixture verification. The final sweep passed 107 core Swift tests, 41 app Swift Testing tests, 6 app XCTest tests and 104 scanner tests. All four native fixture flows passed from separate launches without operating on real cleanup data. Accessibility checks used the macOS AX interface, not spoken VoiceOver.
 
 The local universal ZIP is `dist/share.wcfKGw/Mac-Cleanup-2.9.0-universal.zip`. Extracted signature, both architecture slices and their macOS 14.0 minimum, and the unchanged icon were checked. No installation, live cleanup or push. Points 5–7 remain planned. For point 8, the current keychain search found no usable Developer ID Application signing identity; notarization and an independent second-Mac first launch remain external gates.
+
+### Local installation of the latest checkout
+
+- [x] Built revision `6f98339` with the existing version metadata, 2.9.0 (22). Verified both architecture slices target macOS 14, the bundled scanner matches source, and the original icon is unchanged. The signed app is packaged in `dist/share.eebrBb/Mac-Cleanup-2.9.0-universal.zip`.
+- [x] Quit the verified 2.7.0 (19) normally and atomically exchanged the bundles. The original app remains intact at `dist/install-latest.C2wAgq/Mac Cleanup.app`. Both signatures passed and both executables matched their pre-swap hashes.
+- [x] Launched the latest build from `/Applications/Mac Cleanup.app` in a new process. The native accessibility tree exposed Cleanup History; saved cleanup preferences and staged Trash receipts had identical checksums before and after the upgrade. This was a local installation, not notarization or a cleanup.
