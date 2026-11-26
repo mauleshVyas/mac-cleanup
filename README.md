@@ -8,6 +8,14 @@ engine remains the foundation; version 2 expands it to the rest of the Mac.
 For contributors: [Architecture and code ownership](ARCHITECTURE.md) explains
 where a feature belongs, which layer can perform cleanup, and how to verify a change.
 
+### What changed in 2.7.1
+
+The project-budget bar now labels what stays, what’s selected for Trash, and
+the budget limit. Caches and Project Test Bundles have distinct sidebar icons.
+What Grew shows proportional bars for comparable changes while keeping the
+exact before, after, and change values. New baselines don't get a bar.
+Overview no longer shows an empty usage ring when capacity cannot be measured.
+
 ### What changed in 2.7.0
 
 Open a project-budget alert and check or uncheck test bundles to see how large

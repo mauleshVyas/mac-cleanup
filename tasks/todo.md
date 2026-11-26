@@ -136,3 +136,19 @@
 - GitHub created `mauleshVyas/mac-cleanup` as a private repository without starter commits. The first push preserved all 14 existing commits. The remote default branch and local upstream are both `main`, and Git returned the same tip for both.
 - This checkout uses a dedicated SSH deploy key for this repository only. To revoke this Mac's key, use **Settings → Deploy keys → Mac Cleanup — this Mac**. Other machines should use their own GitHub credentials.
 - Only tracked files were pushed. Build products, rollback backups, real scan receipts, and local credentials remain outside the published history. Review history, ownership, and licensing separately before any public release.
+
+## Graphics clarity and storage display review
+
+- [x] Explain the budget bar in-place with real values, and give Caches a distinct sidebar symbol without changing navigation or cleanup rules.
+- [x] Review nearby measurement and display edge cases, reproduce bugs with tests, and fix the smallest owning code.
+- [x] Add comparable growth bars to What Grew, retaining exact values and leaving new baselines uncharted.
+- [x] Run native fixture and accessibility checks plus the Swift and scanner suites; verify the packaged app.
+- [x] Document verification and limits, then commit each change locally without pushing.
+
+### Verification review
+
+- The earlier Dock icon is unchanged at the user's request; the rebuilt app's ICNS matches the installed 2.7.0 bundle byte for byte. The alternate icon archive is a retired local preview, not a release artifact.
+- Ran 125 Swift tests (84 core, 35 app Swift Testing, 6 app XCTest) and 104 scanner tests. Cover missing or contradictory capacity, a genuinely empty or full disk, both directions of growth on the same scale, unchanged items, new baselines, and matched folders without project ownership.
+- The isolated native fixture exposed growth, shrink, unchanged, and new-baseline values through accessibility. The real Notification Center action reopened the closed fixture and showed the live budget legend. Both the scoped and menu-bar cleanup reviews were cancelled; no data was moved or deleted. Spoken VoiceOver was not exercised.
+- The universal 2.7.1 (20) ZIP is in `dist/share.d0QX9K/`. Checked the extracted bundle's strict signatures and both architecture slices. Fixed the optional notarization script's failing architecture gate and verified it accepts the universal executable and rejects a thin one. No notarization, live cleanup, or replacement of the installed 2.7.0 app was performed.
+- Next visualization candidate: cleanup receipts that clearly distinguish recoverable items in Trash, permanent removals, and measured free-space change. Do not put logically overlapping APFS sizes into a whole-disk stacked chart.

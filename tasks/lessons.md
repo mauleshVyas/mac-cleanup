@@ -6,3 +6,6 @@
   counterexample: right-click an unchecked row while other rows remain checked.
 - Check the final irreversible confirmation and its Cancel path in the real
   interface with fake operations; a successful staging step is not deletion.
+- Keep the existing Dock icon after the user prefers it. Small-size legibility
+  alone is not a reason to replace familiar artwork; show future variants
+  separately before changing the bundled icon.
