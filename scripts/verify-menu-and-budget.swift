@@ -1,6 +1,6 @@
 //  Mac Cleanup — fixture-only native accessibility smoke test.
 //  Created by Maulesh Vyas on 25/11/2026.
-//  Requires an already running isolated DEBUG budget-alert fixture, never the installed app.
+//  Requires an already running isolated DEBUG budget-alert or growth fixture, never the installed app.
 import AppKit
 import ApplicationServices
 
@@ -98,6 +98,14 @@ func run() throws {
         for e in windows() { print(string(e, kAXRoleAttribute), label(e)) }
         return
     }
+    if CommandLine.arguments.contains("--growth") {
+        _ = try get("AXStaticText", "Change bars share one scale.")
+        for value in ["Fixture growing cache", "Fixture shrinking cache", "+8 MB", "−4 MB", "Unchanged", "New baseline"] {
+            _ = try until({ windows().first { label($0).contains(value) } }, "Missing growth fixture value: " + value)
+        }
+        print("PASS: What Grew exposes the shared scale, both directions, no change, and a new baseline")
+        return
+    }
     _ = try get("AXWindow", "Project Test Bundles") // cold-start notification handoff
     if find("AXLink", "What Grew") != nil { try press(extras()) }
     if let cancel = find("AXButton", "Cancel"), find("AXSheet", "") != nil { try press(cancel) }
@@ -108,9 +116,13 @@ func run() throws {
     let older = try get("AXCheckBox", "older.xctestproducts")
     if (attr(older, kAXValueAttribute) as? NSNumber)?.boolValue == false { try press(older) }
     _ = try get("AXStaticText", "6 MB in workspace · 2 MB over budget")
+    _ = try get("AXStaticText", "Stays")
+    _ = try get("AXStaticText", "Selected for Trash · 2 MB")
+    _ = try get("AXStaticText", "Budget · 4 MB")
     _ = try get("AXStaticText", "It does not free disk space")
     try press(older)
     _ = try get("AXStaticText", "7 MB in workspace · 3 MB over budget")
+    _ = try get("AXStaticText", "Selected for Trash · 1 MB")
     let oldest = try get("AXCheckBox", "oldest.xctestproducts")
     try press(oldest)
     _ = try get("AXStaticText", "8 MB in workspace · 4 MB over budget")

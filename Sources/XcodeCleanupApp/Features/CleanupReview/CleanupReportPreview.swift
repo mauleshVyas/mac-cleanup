@@ -20,13 +20,37 @@ enum CleanupReportPreview {
         let service = try PreviewOperations(selection: mode == "selection", budget: budget)
         let model = CleanupModel(defaults: defaults, service: service, notificationDelivery: PreviewNotifications(),
                                  loadPersistedData: false, startMonitoring: false,
-                                 storage: MenuBarStorage(capacityReader: { (20 * 1024 * 1024 * 1024, 100 * 1024 * 1024 * 1024) }))
+                                 storage: MenuBarStorage(capacityReader: {
+                                     mode == "growth" ? (nil, nil) : (20 * 1024 * 1024 * 1024, 100 * 1024 * 1024 * 1024)
+                                 }))
         if budget {
             model.preferences.projectPolicies[BudgetReviewFixture.id] = ProjectRetentionPolicy(maximumBytes: UInt64(BudgetReviewFixture.maximum))
             return model
         } else if mode == "selection" {
             model.destination = .caches
             model.scan()
+            return model
+        } else if mode == "growth" {
+            func measurement(_ id: String, label: String, mib: UInt64) -> StorageMeasurement {
+                StorageMeasurement(id: id, label: label, category: AppStrings.caches,
+                                   path: "/private/tmp/mac-cleanup-growth-preview/" + id, bytes: mib * 1_048_576)
+            }
+            let before = [
+                measurement("increase", label: AppStrings.qaGrowthIncrease, mib: 2),
+                measurement("decrease", label: AppStrings.qaGrowthDecrease, mib: 5),
+                measurement("unchanged", label: AppStrings.qaGrowthUnchanged, mib: 3)
+            ]
+            let after = [
+                measurement("increase", label: AppStrings.qaGrowthIncrease, mib: 10),
+                measurement("decrease", label: AppStrings.qaGrowthDecrease, mib: 1),
+                before[2],
+                measurement("new", label: AppStrings.qaGrowthNew, mib: 30)
+            ]
+            let now = Date()
+            let scope = service.session.payload.host + "|" + service.session.payload.home
+            model.history.record(.init(id: "before", date: now.addingTimeInterval(-3600), scope: scope, measurements: before))
+            model.history.record(.init(id: "after", date: now, scope: scope, measurements: after))
+            model.destination = .growth
             return model
         }
         let candidates = try [

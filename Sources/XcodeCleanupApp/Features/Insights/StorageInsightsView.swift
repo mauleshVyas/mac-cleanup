@@ -30,11 +30,15 @@ struct StorageInsightsView: View {
                     comparisonControls(current: current, comparison: comparison)
                     let rows = grouping.rows(in: comparison)
                     if rows.isEmpty {
-                        Text(current.measurements.isEmpty ? AppStrings.growthNoMeasurements : AppStrings.growthNoMatches)
+                        Text(grouping.emptyMessage(current: current, comparison: comparison))
                     } else {
+                        let scale = GrowthDeltaScale(rows: rows)
+                        if scale.maximum > 0 {
+                            Text(AppStrings.growthBarLegend).font(.caption).foregroundStyle(.secondary)
+                        }
                         LazyVStack(spacing: 0) {
                             ForEach(rows) { row in
-                                GrowthLocationRow(row: row)
+                                GrowthLocationRow(row: row, deltaFraction: scale.fraction(for: row))
                                 Divider()
                             }
                         }
@@ -78,7 +82,7 @@ struct StorageInsightsView: View {
     }
 }
 
-private enum GrowthGrouping {
+enum GrowthGrouping {
     case locations, projects, categories
 
     func rows(in comparison: StorageComparison) -> [StorageChange] {
@@ -88,10 +92,17 @@ private enum GrowthGrouping {
         case .categories: comparison.categories
         }
     }
+
+    func emptyMessage(current: StorageSnapshot, comparison: StorageComparison) -> String {
+        if current.measurements.isEmpty { return AppStrings.growthNoMeasurements }
+        if self == .projects && comparison.matchedCount > 0 { return AppStrings.growthNoMatchedProjects }
+        return AppStrings.growthNoMatches
+    }
 }
 
 private struct GrowthLocationRow: View {
     let row: StorageChange
+    let deltaFraction: Double?
 
     var body: some View {
         HStack(alignment: .top, spacing: 20) {
@@ -106,18 +117,19 @@ private struct GrowthLocationRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            sizeColumn(title: AppStrings.previousSize, value: row.previousBytes.map(StorageFormat.bytes) ?? AppStrings.unknownSize)
-            sizeColumn(title: AppStrings.currentSize, value: StorageFormat.bytes(row.measurement.bytes))
-            sizeColumn(title: AppStrings.sizeChange, value: AppStrings.sizeDelta(row))
+            sizeColumn(title: AppStrings.previousSize, value: row.previousBytes.map(StorageFormat.preciseBytes) ?? AppStrings.unknownSize)
+            sizeColumn(title: AppStrings.currentSize, value: StorageFormat.preciseBytes(row.measurement.bytes))
+            sizeColumn(title: AppStrings.sizeChange, value: AppStrings.sizeDelta(row), bar: deltaFraction)
         }
         .padding(.vertical, 14)
         .accessibilityElement(children: .combine)
     }
 
-    private func sizeColumn(title: String, value: String) -> some View {
+    private func sizeColumn(title: String, value: String, bar: Double? = nil) -> some View {
         VStack(alignment: .trailing, spacing: 5) {
             Text(title).font(.caption).foregroundStyle(.secondary)
             Text(value).font(.callout.monospacedDigit())
+            if let bar { GrowthDeltaBar(fraction: bar) }
         }
         .frame(width: 115, alignment: .trailing)
     }

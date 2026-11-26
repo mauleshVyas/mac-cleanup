@@ -16,6 +16,14 @@ extension AppStrings {
     static let growthNoHistory = "Run a scan to record your first storage baseline."
     static let growthNoMeasurements = "No comparable locations were measured. Run another scan after checking access permissions."
     static let growthNoMatches = "These scans have no matching measured locations. No growth or recovery can be inferred."
+    static let growthNoMatchedProjects = "No matched locations are assigned to a project. Try Locations or Categories to see what changed."
+    static let growthBarLegend = "Change bars share one scale. The center line means no change."
+    #if DEBUG
+    static let qaGrowthIncrease = "Fixture growing cache"
+    static let qaGrowthDecrease = "Fixture shrinking cache"
+    static let qaGrowthUnchanged = "Fixture steady cache"
+    static let qaGrowthNew = "Fixture new cache"
+    #endif
     static let compareWith = "Compare with"
     static let growthGrouping = "Group by"
     static let growthLocations = "Locations"
