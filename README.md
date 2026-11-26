@@ -8,6 +8,13 @@ engine remains the foundation; version 2 expands it to the rest of the Mac.
 For contributors: [Architecture and code ownership](ARCHITECTURE.md) explains
 where a feature belongs, which layer can perform cleanup, and how to verify a change.
 
+### In the checkout since 2.9.0
+
+- If cleanup skipped a busy, rebuildable file, choose **Notify When Ready** on its receipt. Watches expire after seven days. An idle scheduled scan can send one alert; opening it rechecks the item and shows a new review. Cancel a watch in **Settings → Notifications**.
+- **System Data** lists the largest measured locations and separates missing readings from real zeros. The sizes aren't Apple's System Data total or an estimate of what you can reclaim.
+- **Cleanup History** keeps 50 local summaries, including observed disk-space changes. Use **Review Restore** on a session to inspect every remaining tracked source and original destination. Existing destinations aren't merged or overwritten.
+- To check this Mac's release prerequisites without submitting anything to Apple, run `./scripts/notarize-share.sh --check`. See the [release runbook](Support/Developer-ID-Release.md).
+
 ### What changed in 2.9.0
 
 - **Staged in Trash** checks each tracked item's identity. Missing and unverifiable entries stay visible but do not count toward the verified size and cannot be selected for an action.

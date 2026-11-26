@@ -4,6 +4,11 @@ Use `scripts/build-app.sh --share` for a local, ad-hoc signed universal ZIP.
 That archive is **not notarized**. For direct distribution, run the following
 on a release Mac you control:
 
+Run `./scripts/notarize-share.sh --check` first. This read-only check reports
+all local blockers together (disk space, tools, Gatekeeper and signing identity).
+It does not build, change Keychain, validate a notary profile, upload, or prove
+that the app opens on another Mac. A nonzero exit means at least one prerequisite failed.
+
 1. Use a valid **Developer ID Application** certificate with its matching
    private key in Keychain. An Apple Development identity is not a substitute.
    Find the certificate fingerprint with `security find-identity -v -p codesigning`.
