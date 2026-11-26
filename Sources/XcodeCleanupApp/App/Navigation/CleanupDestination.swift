@@ -20,6 +20,7 @@ enum CleanupDestination: String, CaseIterable, Identifiable {
     case systemData
     case protected
     case staged
+    case journal
 
     var id: String { rawValue }
 
@@ -38,6 +39,7 @@ enum CleanupDestination: String, CaseIterable, Identifiable {
         case .systemData: AppStrings.systemData
         case .protected: AppStrings.protected
         case .staged: AppStrings.staged
+        case .journal: AppStrings.sessionHistory
         }
     }
 
@@ -56,6 +58,7 @@ enum CleanupDestination: String, CaseIterable, Identifiable {
         case .systemData: "internaldrive"
         case .protected: "lock.shield"
         case .staged: "trash"
+        case .journal: "clock.arrow.circlepath"
         }
     }
 

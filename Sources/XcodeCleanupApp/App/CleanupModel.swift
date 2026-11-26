@@ -16,6 +16,8 @@ final class CleanupModel {
     var pendingBudgetRoute: BudgetAlertRoute?
     var pendingReadyRoute: ReadyReviewRoute?
     let readyWatches: ReadyReviewWatches
+    let journal: CleanupSessionJournal
+    var batchReview: StagedTrashReview?
     var filter: CleanupFilter = .all
     var sort: CandidateSort = .size
     var searchText = ""
@@ -80,7 +82,7 @@ final class CleanupModel {
     private(set) var stagedHistoryError: String?
     private(set) var savedPreferencesUnreadable = false
 
-    private let service: any CleanupOperations
+    let service: any CleanupOperations
     let notificationDelivery: any StorageNotificationDelivery
     private let defaults: UserDefaults
     private var lastScanCompletedAt: ContinuousClock.Instant?
@@ -102,6 +104,7 @@ final class CleanupModel {
         self.plannerVolumeDevice = plannerVolumeDevice
         self.defaults = defaults
         readyWatches = ReadyReviewWatches(defaults: defaults)
+        journal = CleanupSessionJournal(defaults: defaults)
         self.stagedStoreURL = stagedStoreURL ?? (loadPersistedData ? StagedTrashStore.storeURL : nil)
         self.service = service
         self.notificationDelivery = notificationDelivery
@@ -146,7 +149,7 @@ final class CleanupModel {
     deinit { monitorTask?.cancel(); scanTask?.cancel() }
 
     var isPresentingPrompt: Bool {
-        presentedReview != nil || presentedStagedReview != nil || restoringItem != nil
+        presentedReview != nil || presentedStagedReview != nil || restoringItem != nil || batchReview != nil
             || presentedCleanupReport != nil || isShowingError || editingProject != nil || editingGrowthProject != nil
     }
 
@@ -467,6 +470,7 @@ final class CleanupModel {
                     .flatMap { $0.matches(currentItems: stagedItems) && stagedInventory.recheck($0.items) ? $0 : nil }
                 if review.requestsPermanentReview && next == nil { warnings.append(AppStrings.permanentHandoffStopped) }
                 let report = CleanupRunReport(result: outcome.result, approved: review.candidates, warnings: warnings)
+                journal.record(report, kind: .cleanup, tracked: outcome.stagedItems)
                 lastCleanupReport = report
                 if warnings.isEmpty {
                     readyWatches.prepare(report: report, approved: review.candidates, result: outcome.result,
@@ -485,6 +489,7 @@ final class CleanupModel {
                 isWorking = false
                 storage.refresh()
             } catch {
+                journal.recordUnconfirmed(kind: .cleanup, count: review.candidates.count)
                 finishCleanup(summary: nil, problems: [error.localizedDescription])
             }
         }
@@ -519,6 +524,7 @@ final class CleanupModel {
                 selectedStagedIDs.subtract(gone)
                 let report = CleanupRunReport(deletion: result, reviewed: reviewedItems,
                                               warnings: [saveStagedItems()].compactMap { $0 })
+                journal.record(report, kind: .permanent)
                 lastCleanupReport = report
                 lastOutcomeMessage = report.summary
                 statusMessage = report.title
@@ -528,6 +534,7 @@ final class CleanupModel {
                 rescanOnReceiptDismissal = report.problems.isEmpty && report.unfinished.isEmpty
                 presentedCleanupReport = report
             } catch {
+                journal.recordUnconfirmed(kind: .permanent, count: reviewedItems.count)
                 finishCleanup(summary: nil, problems: [error.localizedDescription])
             }
         }
@@ -551,14 +558,23 @@ final class CleanupModel {
         lastOutcomeMessage = nil
         lastCleanupReport = nil
         statusMessage = AppStrings.restoring
-        Task {
+        storage.refresh()
+        let before = freeBytes
+        cleanupTask = Task {
+            defer { cleanupTask = nil }
             do {
                 let result = try await service.restore(item)
                 stagedItems.removeAll { $0 == item }
                 selectedStagedIDs.remove(item.id)
                 let problems = [saveStagedItems()].compactMap { $0 }
+                storage.refresh()
+                journal.recordRestore(count: 1, unfinished: 0, before: before, after: freeBytes, partial: !problems.isEmpty)
                 finishCleanup(summary: AppStrings.restored(result.restoredPath), problems: problems)
-            } catch { finishCleanup(summary: nil, problems: [error.localizedDescription]) }
+            } catch {
+                storage.refresh()
+                journal.recordRestore(count: 0, unfinished: 1, before: before, after: freeBytes, partial: true)
+                finishCleanup(summary: nil, problems: [error.localizedDescription])
+            }
         }
         return true
     }
@@ -572,6 +588,37 @@ final class CleanupModel {
         } catch {
             stagedHistoryError = AppStrings.stagedLoadFailed(stagedStoreURL.path, error.localizedDescription)
         }
+    }
+
+    /// Compare the exact reviewed receipts, including the persisted copies if present.
+    func matchesSavedReceipts(_ review: StagedTrashReview) -> Bool {
+        guard review.matches(currentItems: stagedItems) else { return false }
+        guard let stagedStoreURL else { return true }
+        guard let saved = try? StagedTrashStore.load(from: stagedStoreURL),
+              let canonical = try? StagedTrashStore.persistedForm(review.items),
+              let proof = StagedTrashReview(items: canonical) else { return false }
+        return proof.matches(currentItems: saved)
+    }
+
+    func runRestoreTask(status: String, _ work: @escaping @MainActor () async -> Void) {
+        isWorking = true
+        statusMessage = status
+        cleanupTask = Task {
+            defer { isWorking = false; cleanupTask = nil }
+            await work()
+        }
+    }
+
+    /// Preserve unrelated receipts that changed while a group restore ran.
+    func forgetRestored(_ confirmed: [StagedTrashItem]) throws {
+        guard !confirmed.isEmpty else { return }
+        let current = try stagedStoreURL.map { try StagedTrashStore.load(from: $0) } ?? stagedItems
+        let removed = try stagedStoreURL == nil ? confirmed : StagedTrashStore.persistedForm(confirmed)
+        let remaining = current.filter { !removed.contains($0) }
+        if let stagedStoreURL { try StagedTrashStore.save(remaining, to: stagedStoreURL) }
+        stagedItems = remaining
+        selectedStagedIDs.formIntersection(remaining.map(\.id))
+        invalidateDiscovery()
     }
 
     /// Catch a receipt file becoming unreadable after the review opened.

@@ -62,6 +62,21 @@ enum CleanupReportPreview {
                 model.runScan(forQuickCleanup: false, scheduled: true)
             }
             return model
+        } else if mode == "session-restore" {
+            let session = UUID().uuidString
+            let items = ["first", "second"].enumerated().map { index, name in
+                StagedTrashItem(candidateID: name, label: name, path: "/fixture/Trash/" + name, logicalBytes: 100,
+                                device: 1, inode: UInt64(index + 1), owner: 501, modifiedNanoseconds: 1,
+                                stagedAt: .now, originalPath: "/fixture/source/" + name, cleanupSessionID: session)
+            }
+            let json: [String: Any] = ["applied_at": "fixture", "note": "",
+                                       "results": items.map { ["id": $0.candidateID, "result": "moved-to-trash", "path": $0.path] },
+                                       "free_bytes_before": 100, "free_bytes_after": 100]
+            let result = try JSONDecoder().decode(ApplyResult.self, from: JSONSerialization.data(withJSONObject: json))
+            model.journal.record(CleanupRunReport(result: result, approved: [], warnings: []), kind: .cleanup, tracked: items)
+            model.stagedItems = items
+            model.destination = .journal
+            return model
         } else if mode == "staged-presence" {
             model.stagedItems = [
                 ("ok", AppStrings.cleanupPreviewCache), ("gone", AppStrings.cleanupPreviewLog),
@@ -173,6 +188,9 @@ enum CleanupReportPreview {
 
 private enum PreviewError: Error { case disabled }
 private struct PreviewOperations: CleanupOperations {
+    func preflightRestore(_ items: [StagedTrashItem]) async throws {
+        guard items.count == 2, items.allSatisfy({ $0.path.hasPrefix("/fixture/Trash/") }) else { throw PreviewError.disabled }
+    }
     let session: AuditSession
     init(selection: Bool, budget: Bool, systemData: Bool) throws {
         let candidates: [[String: Any]] = selection ? [

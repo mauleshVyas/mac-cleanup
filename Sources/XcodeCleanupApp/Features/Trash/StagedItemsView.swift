@@ -66,6 +66,10 @@ struct StagedItemsView: View {
                             Text(AppStrings.cleanupSession(group.date.formatted(date: .abbreviated, time: .shortened)))
                                 .font(.headline)
                                 .accessibilityAddTraits(.isHeader)
+                            if group.items.count > 1, BatchRestorePlan(items: group.items) != nil {
+                                Button(AppStrings.reviewRestore(group.items.count)) { model.reviewSessionRestore(group.items) }
+                                    .disabled(!model.canOpenStagedActions)
+                            }
                             ForEach(group.items) { item in
                                 StagedItemRow(item: item, model: model,
                                     targets: model.stagedActionItems(for: item, selectedItems: selected),

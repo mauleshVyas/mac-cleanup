@@ -30,6 +30,12 @@ public enum StagedTrashStore {
         try data.write(to: url, options: .atomic)
     }
 
+    /// On-disk ISO 8601 dates have second precision. Compare in that representation
+    /// so a newly staged receipt matches its own saved copy without weakening file identity.
+    public static func persistedForm(_ items: [StagedTrashItem]) throws -> [StagedTrashItem] {
+        try decoder.decode([StagedTrashItem].self, from: encoder.encode(items))
+    }
+
     public static var storeURL: URL {
         let base = URL.applicationSupportDirectory
         return base

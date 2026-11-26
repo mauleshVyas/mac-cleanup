@@ -31,6 +31,7 @@ public enum CleanupServiceError: LocalizedError {
 }
 
 public enum TrashRestoreError: LocalizedError, Equatable {
+    case invalidBatch
     case unknownOriginalLocation
     case unsafeDestination(String)
     case unsafeTrash(String)
@@ -43,6 +44,7 @@ public enum TrashRestoreError: LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
+        case .invalidBatch: CoreStrings.Restore.invalidBatch
         case .unknownOriginalLocation: CoreStrings.Restore.unknownOriginalLocation
         case .unsafeDestination(let path): CoreStrings.Restore.unsafeDestination(path)
         case .unsafeTrash(let path): CoreStrings.Restore.unsafeTrash(path)
@@ -203,7 +205,7 @@ public struct CleanupService: Sendable {
             item,
             trashRoot: Self.userTrashURL,
             allowedRoot: FileManager.default.homeDirectoryForCurrentUser,
-            validateUsage: { try await validateRestoreUsage(item) }
+            validateUsage: { try await validateRestoreUsage([item]) }
         )
     }
 
@@ -222,11 +224,56 @@ public struct CleanupService: Sendable {
         defer { CleanupProcessRegistry.shared.endMutation() }
         try await validateUsage()
         return try await Task.detached(priority: .userInitiated) {
-            try restoreWithoutReplacing(item, originalPath: originalPath, trashRoot: trashRoot, allowedRoot: allowedRoot)
+            try PreparedRestore(item, originalPath: originalPath, trashRoot: trashRoot, allowedRoot: allowedRoot,
+                                directories: RestoreDirectoryPool()).restoreWithoutReplacing()
         }.value
     }
 
-    private func validateRestoreUsage(_ item: StagedTrashItem) async throws {
+    /// A non-mutating preview. Confirmation must preflight the full set again.
+    public func preflightRestore(_ items: [StagedTrashItem]) async throws {
+        try await preflightRestore(items, trashRoot: Self.userTrashURL, allowedRoot: FileManager.default.homeDirectoryForCurrentUser,
+                                   validateUsage: { try await validateRestoreUsage(items) })
+    }
+
+    func preflightRestore(_ items: [StagedTrashItem], trashRoot: URL, allowedRoot: URL,
+                          validateUsage: @Sendable () async throws -> Void) async throws {
+        guard let plan = BatchRestorePlan(items: items) else { throw TrashRestoreError.invalidBatch }
+        try await validateUsage()
+        try Task.checkCancellation()
+        try await Task.detached(priority: .userInitiated) {
+            _ = try PreparedRestore.prepareAll(plan, trashRoot: trashRoot, allowedRoot: allowedRoot)
+        }.value
+    }
+
+    public func restoreBatch(_ items: [StagedTrashItem]) async throws -> BatchRestoreResult {
+        try await restoreBatch(items, trashRoot: Self.userTrashURL, allowedRoot: FileManager.default.homeDirectoryForCurrentUser,
+                               validateUsage: { try await validateRestoreUsage(items) })
+    }
+
+    func restoreBatch(_ items: [StagedTrashItem], trashRoot: URL, allowedRoot: URL,
+                      validateUsage: @Sendable () async throws -> Void,
+                      beforeMove: @escaping @Sendable (Int) throws -> Void = { _ in }) async throws -> BatchRestoreResult {
+        guard let plan = BatchRestorePlan(items: items) else { throw TrashRestoreError.invalidBatch }
+        CleanupProcessRegistry.shared.beginMutation()
+        defer { CleanupProcessRegistry.shared.endMutation() }
+        try await validateUsage()
+        try Task.checkCancellation()
+        return try await Task.detached(priority: .userInitiated) {
+            let checked = try PreparedRestore.prepareAll(plan, trashRoot: trashRoot, allowedRoot: allowedRoot)
+            var restored: [TrashRestoreResult] = []
+            for (index, operation) in checked.enumerated() {
+                do {
+                    try beforeMove(index)
+                    restored.append(try operation.restoreWithoutReplacing())
+                } catch {
+                    return BatchRestoreResult(restored: restored, failure: error.localizedDescription)
+                }
+            }
+            return BatchRestoreResult(restored: restored, failure: nil)
+        }.value
+    }
+
+    private func validateRestoreUsage(_ items: [StagedTrashItem]) async throws {
         let processOutput: String
         let openFilesOutput: String
         do {
@@ -251,7 +298,7 @@ public struct CleanupService: Sendable {
               openFileLines.contains(where: { $0.hasPrefix("p") && Int($0.dropFirst()) != nil }) else {
             throw TrashRestoreError.usageCheckUnavailable
         }
-        try Self.validateRestoreUsage(item, processOutput: processOutput, openFilesOutput: openFilesOutput)
+        try Self.validateRestoreUsage(items, processOutput: processOutput, openFilesOutput: openFilesOutput)
     }
 
     static func validateRestoreUsage(
@@ -259,6 +306,10 @@ public struct CleanupService: Sendable {
         processOutput: String,
         openFilesOutput: String
     ) throws {
+        try validateRestoreUsage([item], processOutput: processOutput, openFilesOutput: openFilesOutput)
+    }
+
+    private static func validateRestoreUsage(_ items: [StagedTrashItem], processOutput: String, openFilesOutput: String) throws {
         let protectedTools: Set<String> = [
             "Xcode", "Simulator", "xcodebuild", "swift", "swiftc", "swift-frontend",
             "clang", "clang++", "ld", "xctest", "actool", "ibtool", "PackagePlugin"
@@ -269,10 +320,13 @@ public struct CleanupService: Sendable {
         guard !processes.contains(where: protectedTools.contains) else {
             throw TrashRestoreError.developmentToolsRunning
         }
-        let protectedPaths = [item.path, item.originalPath].compactMap { $0 }
+        let paths = items.flatMap { [$0.path, $0.originalPath].compactMap { $0 } }
+        let protectedPaths = Dictionary(paths.compactMap { path in AuditPathClaim(path).map { ($0.key, path) } },
+                                       uniquingKeysWith: { first, _ in first })
         for line in openFilesOutput.split(separator: "\n") where line.hasPrefix("n/") {
             let openedPath = String(line.dropFirst())
-            if let inUse = protectedPaths.first(where: { openedPath == $0 || openedPath.hasPrefix($0 + "/") }) {
+            guard let claim = AuditPathClaim(openedPath) else { continue }
+            if let inUse = protectedPaths[claim.key] ?? claim.parents.lazy.compactMap({ protectedPaths[$0] }).first {
                 throw TrashRestoreError.itemInUse(inUse)
             }
         }
@@ -596,63 +650,84 @@ private func fileIdentityIfPresent(atPath path: String) throws -> FileIdentity? 
     )
 }
 
-private func restoreWithoutReplacing(
-    _ item: StagedTrashItem,
-    originalPath: String,
-    trashRoot: URL,
-    allowedRoot: URL
-) throws -> TrashRestoreResult {
-    let home = allowedRoot
-    let trash = trashRoot
-    let destination = URL(fileURLWithPath: originalPath)
-    let source = URL(fileURLWithPath: item.path)
-    guard isCanonicalAbsolutePath(originalPath),
-          destination.path == originalPath,
-          originalPath.hasPrefix(home.path + "/"),
-          originalPath != trash.path, !originalPath.hasPrefix(trash.path + "/") else {
-        throw TrashRestoreError.unsafeDestination(originalPath)
+/// Synchronous and local to one operation. Pin one descriptor per exact directory, not three per item.
+private final class RestoreDirectoryPool {
+    private var opened: [Data: RestoreDirectory] = [:]
+    func directory(_ path: String, error: TrashRestoreError) throws -> RestoreDirectory {
+        let key = Data(path.utf8)
+        if let existing = opened[key] { return existing }
+        let result = try RestoreDirectory(path: path, error: error)
+        opened[key] = result
+        return result
     }
-    guard isCanonicalAbsolutePath(item.path), source.path == item.path,
-          source.deletingLastPathComponent().path == trash.path,
-          trash.path.hasPrefix(home.path + "/") else {
-        throw TrashRestoreError.unsafeTrash(item.path)
-    }
+}
 
-    let homeDirectory = try RestoreDirectory(path: home.path, error: .unsafeDestination(home.path))
-    let trashDirectory = try RestoreDirectory(path: trash.path, error: .unsafeTrash(trash.path))
-    let parent = destination.deletingLastPathComponent()
-    let destinationDirectory = try RestoreDirectory(path: parent.path, error: .unsafeDestination(parent.path))
-    guard homeDirectory.identity.st_uid == getuid(), trashDirectory.identity.st_uid == getuid(),
-          item.owner == getuid(),
-          !destinationDirectory.hasAncestor(matching: trashDirectory.identity) else {
-        throw TrashRestoreError.unsafeDestination(originalPath)
-    }
+private struct PreparedRestore {
+    let item: StagedTrashItem
+    let originalPath: String
+    let sourceName: String
+    let destinationName: String
+    let home: RestoreDirectory
+    let trash: RestoreDirectory
+    let destination: RestoreDirectory
 
-    try validateRestoreSource(item, directory: trashDirectory, name: source.lastPathComponent)
-    try requireAbsentDestination(directory: destinationDirectory, name: destination.lastPathComponent, path: originalPath)
-
-    // Keep directory descriptors pinned and revalidate their paths immediately
-    // before the move. No path traversal in rename can follow a replaced parent.
-    try homeDirectory.validateStillReachable()
-    try trashDirectory.validateStillReachable()
-    try destinationDirectory.validateStillReachable()
-    try validateRestoreSource(item, directory: trashDirectory, name: source.lastPathComponent)
-
-    // RENAME_EXCL is an atomic no-clobber operation, including dangling symlinks
-    // and destinations created after the preceding absence check. Do not fall
-    // back to copy/move APIs: cross-volume or unsupported moves must fail closed.
-    guard renameatx_np(
-        trashDirectory.descriptor, source.lastPathComponent,
-        destinationDirectory.descriptor, destination.lastPathComponent,
-        UInt32(RENAME_EXCL)
-    ) == 0 else {
-        let errorCode = errno
-        if errorCode == EEXIST || errorCode == ENOTEMPTY {
-            throw TrashRestoreError.destinationExists(originalPath)
+    static func prepareAll(_ plan: BatchRestorePlan, trashRoot: URL, allowedRoot: URL) throws -> [Self] {
+        let directories = RestoreDirectoryPool()
+        return try plan.items.map { item in
+            guard let path = item.originalPath else { throw TrashRestoreError.unknownOriginalLocation }
+            return try Self(item, originalPath: path, trashRoot: trashRoot, allowedRoot: allowedRoot, directories: directories)
         }
-        throw TrashRestoreError.moveFailed(originalPath, errorCode)
     }
-    return TrashRestoreResult(trashPath: item.path, restoredPath: originalPath)
+
+    init(_ item: StagedTrashItem, originalPath: String, trashRoot: URL, allowedRoot: URL, directories: RestoreDirectoryPool) throws {
+        self.item = item
+        self.originalPath = originalPath
+        let root = allowedRoot.path, trashPath = trashRoot.path
+        let sourcePrefix = (trashPath + "/").utf8
+        guard isCanonicalAbsolutePath(originalPath), originalPath.utf8.starts(with: (root + "/").utf8),
+              !originalPath.utf8.elementsEqual(trashPath.utf8), !originalPath.utf8.starts(with: sourcePrefix),
+              let separator = originalPath.utf8.lastIndex(of: 0x2f) else { throw TrashRestoreError.unsafeDestination(originalPath) }
+        let parent = String(decoding: originalPath.utf8[..<separator], as: UTF8.self)
+        destinationName = String(decoding: originalPath.utf8.suffix(from: originalPath.utf8.index(after: separator)), as: UTF8.self)
+        let leaf = item.path.utf8.dropFirst(sourcePrefix.count)
+        guard item.path.utf8.starts(with: sourcePrefix), !leaf.isEmpty, !leaf.contains(0x2f),
+              isCanonicalAbsolutePath(item.path), trashPath.utf8.starts(with: (root + "/").utf8) else {
+            throw TrashRestoreError.unsafeTrash(item.path)
+        }
+        sourceName = String(decoding: leaf, as: UTF8.self)
+
+        home = try directories.directory(root, error: .unsafeDestination(root))
+        trash = try directories.directory(trashPath, error: .unsafeTrash(trashPath))
+        destination = try directories.directory(parent, error: .unsafeDestination(parent))
+        guard home.identity.st_uid == getuid(), trash.identity.st_uid == getuid(), item.owner == getuid(),
+              destination.hasAncestor(matching: home.identity), trash.hasAncestor(matching: home.identity),
+              !destination.hasAncestor(matching: trash.identity) else { throw TrashRestoreError.unsafeDestination(originalPath) }
+        guard trash.identity.st_dev == destination.identity.st_dev else { throw TrashRestoreError.moveFailed(originalPath, EXDEV) }
+        try validate()
+    }
+
+    private func validate() throws {
+        try home.validateStillReachable()
+        try trash.validateStillReachable()
+        try destination.validateStillReachable()
+        try requireAbsentDestination(directory: destination, name: destinationName, path: originalPath)
+        guard faccessat(trash.descriptor, ".", W_OK | X_OK, 0) == 0,
+              faccessat(destination.descriptor, ".", W_OK | X_OK, 0) == 0 else {
+            throw TrashRestoreError.moveFailed(originalPath, errno)
+        }
+        try validateRestoreSource(item, directory: trash, name: sourceName)
+    }
+
+    func restoreWithoutReplacing() throws -> TrashRestoreResult {
+        try validate()
+        // No fall back to copying or replacing. Even a destination created after preflight cannot be clobbered.
+        guard renameatx_np(trash.descriptor, sourceName, destination.descriptor, destinationName, UInt32(RENAME_EXCL)) == 0 else {
+            let code = errno
+            if code == EEXIST || code == ENOTEMPTY { throw TrashRestoreError.destinationExists(originalPath) }
+            throw TrashRestoreError.moveFailed(originalPath, code)
+        }
+        return TrashRestoreResult(trashPath: item.path, restoredPath: originalPath)
+    }
 }
 
 /// Opens every ancestor independently with O_NOFOLLOW; checking only the leaf
@@ -669,8 +744,8 @@ private final class RestoreDirectory {
         var current = open("/", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard current >= 0 else { throw error }
         var ancestors: [stat] = []
-        for component in path.split(separator: "/") {
-            let next = openat(current, String(component), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        for component in path.utf8.split(separator: 0x2f) {
+            let next = openat(current, String(decoding: component, as: UTF8.self), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             close(current)
             guard next >= 0 else { throw error }
             current = next
@@ -710,25 +785,19 @@ private final class RestoreDirectory {
 /// Validate lexical components without Foundation's standardization, which can
 /// shorten a real /private/var path to the symlink alias /var on macOS.
 private func isCanonicalAbsolutePath(_ path: String) -> Bool {
-    guard path.hasPrefix("/"), !path.contains("\0") else { return false }
-    if path == "/" { return true }
-    return path.split(separator: "/", omittingEmptySubsequences: false).dropFirst().allSatisfy {
-        !$0.isEmpty && $0 != "." && $0 != ".."
-    }
+    path == "/" || AuditPathClaim(path)?.isCanonical == true
 }
 
 private func validateRestoreSource(_ item: StagedTrashItem, directory: RestoreDirectory, name: String) throws {
     var info = stat()
     guard fstatat(directory.descriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0,
-          (info.st_mode & S_IFMT) == S_IFREG || (info.st_mode & S_IFMT) == S_IFDIR else {
+          (info.st_mode & S_IFMT) == S_IFREG || (info.st_mode & S_IFMT) == S_IFDIR,
+          let modified = item.modifiedNanoseconds, item.device == info.st_dev, item.inode == info.st_ino,
+          item.owner == info.st_uid, modified / 1_000_000_000 == info.st_mtimespec.tv_sec,
+          modified % 1_000_000_000 == info.st_mtimespec.tv_nsec else {
         throw TrashRestoreError.identityChanged(item.path)
     }
-    let identity = FileIdentity(
-        device: UInt64(info.st_dev), inode: UInt64(info.st_ino), owner: info.st_uid,
-        modifiedNanoseconds: UInt64(max(0, info.st_mtimespec.tv_sec)) * 1_000_000_000
-            + UInt64(info.st_mtimespec.tv_nsec)
-    )
-    guard identity.matches(item) else { throw TrashRestoreError.identityChanged(item.path) }
+    guard info.st_dev == directory.identity.st_dev else { throw TrashRestoreError.moveFailed(item.path, EXDEV) }
 }
 
 private func requireAbsentDestination(directory: RestoreDirectory, name: String, path: String) throws {

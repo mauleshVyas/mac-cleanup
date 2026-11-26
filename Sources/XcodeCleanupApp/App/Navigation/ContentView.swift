@@ -44,7 +44,7 @@ struct ContentView: View {
                 }
                 .navigationTitle(model.destination.title)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if ![.staged, .projectBundles, .systemData].contains(model.destination) { CandidateSelectionBar(model: model) }
+                    if ![.staged, .journal, .projectBundles, .systemData].contains(model.destination) { CandidateSelectionBar(model: model) }
                 }
                 .toolbar { toolbar }
         }
@@ -57,6 +57,9 @@ struct ContentView: View {
         }
         .sheet(item: $model.restoringItem) { item in
             RestoreReviewSheet(model: model, item: item)
+        }
+        .sheet(item: $model.batchReview) { review in
+            SessionRestoreReviewSheet(model: model, review: review)
         }
         .sheet(item: $model.presentedCleanupReport, onDismiss: model.cleanupReceiptDidDismiss) { report in
             CleanupRunReportView(report: report, model: model)
@@ -85,7 +88,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private func searchableDetail(searchText: Binding<String>) -> some View {
-        if model.auditSession != nil && ![.overview, .staged, .growth, .guidance, .projectBundles].contains(model.destination) {
+        if model.auditSession != nil && ![.overview, .staged, .journal, .growth, .guidance, .projectBundles].contains(model.destination) {
             detail.searchable(text: searchText, placement: .toolbar, prompt: AppStrings.searchCandidates)
         } else {
             detail
@@ -99,6 +102,8 @@ struct ContentView: View {
                 Label(AppStrings.stagedHistoryUnavailable, systemImage: "exclamationmark.triangle")
             } description: { Text(error).textSelection(.enabled) }
             actions: { Button(AppStrings.openTrash, action: model.openTrash) }
+        } else if model.destination == .journal {
+            CleanupHistoryView(model: model)
         } else if model.destination == .staged {
             StagedItemsView(model: model)
         } else if model.destination == .projectBundles, let id = model.budgetWorkspaceID {

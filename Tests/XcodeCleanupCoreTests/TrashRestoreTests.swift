@@ -347,6 +347,111 @@ struct StagedPresenceTests {
     }
 }
 
+struct BatchRestoreTests {
+    @Test func preflightIsReadOnlyAndConfirmationRestoresExactlyTheReviewedSet() async throws {
+        let f = try RestoreFixture()
+        defer { f.remove() }
+        let items = try ["one", "two"].map { try f.receipt($0) }
+        let untouched = try f.receipt("unselected")
+        try await CleanupService().preflightRestore(items, trashRoot: f.trash, allowedRoot: f.root, validateUsage: {})
+        #expect(items.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        let result = try await CleanupService().restoreBatch(items, trashRoot: f.trash, allowedRoot: f.root, validateUsage: {})
+        #expect(result.failure == nil)
+        #expect(result.restored.map(\.trashPath) == items.map(\.path))
+        #expect(result.restored.map(\.restoredPath) == items.compactMap(\.originalPath))
+        #expect(items.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+        #expect(FileManager.default.fileExists(atPath: untouched.path))
+    }
+
+    @Test(arguments: ["collision", "missing-parent", "symlink", "replacement"])
+    func preexistingFailureOnLastItemChangesNothing(_ obstacle: String) async throws {
+        let f = try RestoreFixture()
+        defer { f.remove() }
+        let first = try f.receipt("one")
+        let parent = obstacle == "missing-parent" ? f.destination.appendingPathComponent("absent") : f.destination
+        let destination = parent.appendingPathComponent("two")
+        let last = try f.receipt("two", originalPath: destination.path)
+        let expected: TrashRestoreError
+        switch obstacle {
+        case "collision":
+            try Data([9]).write(to: destination)
+            expected = .destinationExists(destination.path)
+        case "missing-parent":
+            expected = .unsafeDestination(parent.path)
+        case "symlink":
+            try FileManager.default.moveItem(atPath: last.path, toPath: f.root.appendingPathComponent("real").path)
+            try FileManager.default.createSymbolicLink(atPath: last.path, withDestinationPath: f.root.appendingPathComponent("real").path)
+            expected = .identityChanged(last.path)
+        default:
+            try FileManager.default.moveItem(atPath: last.path, toPath: f.root.appendingPathComponent("real").path)
+            try Data([9]).write(to: URL(fileURLWithPath: last.path))
+            expected = .identityChanged(last.path)
+        }
+        await #expect(throws: expected) {
+            try await CleanupService().restoreBatch([first, last], trashRoot: f.trash, allowedRoot: f.root, validateUsage: {})
+        }
+        #expect(try Data(contentsOf: URL(fileURLWithPath: first.path)) == Data([1, 2, 3]))
+        #expect(!FileManager.default.fileExists(atPath: try #require(first.originalPath)))
+        if obstacle == "collision" { #expect(try Data(contentsOf: destination) == Data([9])) }
+    }
+
+    @Test(arguments: ["collision", "source", "parent"])
+    func laterFailureReturnsOnlyConfirmedMovesAndNeverOverwrites(_ obstacle: String) async throws {
+        let f = try RestoreFixture()
+        defer { f.remove() }
+        let laterParent = f.root.appendingPathComponent("SecondParent")
+        try FileManager.default.createDirectory(at: laterParent, withIntermediateDirectories: false)
+        let secondDestination = laterParent.appendingPathComponent("two")
+        let first = try f.receipt("one"), second = try f.receipt("two", originalPath: secondDestination.path), third = try f.receipt("three")
+        let result = try await CleanupService().restoreBatch([first, second, third], trashRoot: f.trash, allowedRoot: f.root, validateUsage: {}) { index in
+            guard index == 1 else { return }
+            switch obstacle {
+            case "collision":
+                try Data([9]).write(to: secondDestination, options: .withoutOverwriting)
+            case "source":
+                try FileManager.default.moveItem(atPath: second.path, toPath: f.root.appendingPathComponent("preserved").path)
+                try Data([9]).write(to: URL(fileURLWithPath: second.path), options: .withoutOverwriting)
+            default:
+                try FileManager.default.moveItem(at: laterParent, to: f.root.appendingPathComponent("priorParent"))
+                try FileManager.default.createDirectory(at: laterParent, withIntermediateDirectories: false)
+            }
+        }
+        let expected: TrashRestoreError = switch obstacle {
+        case "collision": .destinationExists(secondDestination.path)
+        case "source": .identityChanged(second.path)
+        default: .unsafeDestination(laterParent.path)
+        }
+        #expect(result.failure == expected.localizedDescription)
+        #expect(result.restored.map(\.trashPath) == [first.path])
+        #expect(try Data(contentsOf: URL(fileURLWithPath: try #require(first.originalPath))) == Data([1, 2, 3]))
+        #expect(FileManager.default.fileExists(atPath: second.path))
+        #expect(FileManager.default.fileExists(atPath: third.path))
+        if obstacle == "collision" { #expect(try Data(contentsOf: secondDestination) == Data([9])) }
+        else { #expect(!FileManager.default.fileExists(atPath: secondDestination.path)) }
+    }
+
+    @Test func unsafeOrAmbiguousGroupsHaveNoBatchPlan() throws {
+        let f = try RestoreFixture()
+        defer { f.remove() }
+        let one = try f.receipt("one"), two = try f.receipt("two")
+        let destination = try #require(one.originalPath)
+        #expect(BatchRestorePlan(items: []) == nil)
+        #expect(BatchRestorePlan(items: [one, one]) == nil)
+        let examples: [(String, Any)] = [
+            ("cleanupSessionID", NSNull()), ("cleanupSessionID", "other"), ("cleanupSessionID", " "),
+            ("path", one.path.uppercased()), ("path", one.path + "/child"), ("originalPath", destination + "/nested"),
+            ("originalPath", destination.uppercased()), ("originalPath", one.path), ("originalPath", "../outside"),
+            ("candidateID", one.candidateID), ("inode", one.inode), ("modifiedNanoseconds", NSNull()), ("owner", NSNull())
+        ]
+        for (key, value) in examples {
+            var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(two)) as? [String: Any])
+            json[key] = value
+            let altered = try JSONDecoder().decode(StagedTrashItem.self, from: JSONSerialization.data(withJSONObject: json))
+            #expect(BatchRestorePlan(items: [one, altered]) == nil)
+        }
+    }
+}
+
 private struct RestoreFixture: Sendable {
     let root: URL
     let trash: URL

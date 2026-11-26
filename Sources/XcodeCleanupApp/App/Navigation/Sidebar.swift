@@ -53,6 +53,7 @@ struct Sidebar: View {
             }
 
             Section(AppStrings.safetySection) {
+                SidebarRow(destination: .journal, count: model.journal.entries.count)
                 SidebarRow(destination: .guidance, count: model.scanIssues.count)
                 SidebarRow(
                     destination: .protected,

@@ -17,9 +17,17 @@ protocol CleanupOperations: Sendable {
     func apply(auditSession: AuditSession, selectedIDs: [String],
                allowIrreversibleSimulatorDeletion: Bool) async throws -> ApplyOutcome
     func restore(_ item: StagedTrashItem) async throws -> TrashRestoreResult
+    func preflightRestore(_ items: [StagedTrashItem]) async throws
+    func restoreBatch(_ items: [StagedTrashItem]) async throws -> BatchRestoreResult
     func permanentlyDelete(_ items: [StagedTrashItem]) async throws -> PermanentDeleteResult
 }
 extension CleanupService: CleanupOperations {}
+
+extension CleanupOperations {
+    // Non-production fixtures that do not implement batch restore fail closed.
+    func preflightRestore(_ items: [StagedTrashItem]) async throws { throw CocoaError(.featureUnsupported) }
+    func restoreBatch(_ items: [StagedTrashItem]) async throws -> BatchRestoreResult { throw CocoaError(.featureUnsupported) }
+}
 
 protocol StorageNotificationDelivery: Sendable {
     func isAuthorized() async -> Bool

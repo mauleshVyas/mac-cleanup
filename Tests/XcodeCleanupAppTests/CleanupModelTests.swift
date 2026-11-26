@@ -18,6 +18,15 @@ actor FakeCleanup: CleanupOperations {
     var applyOutcome: ApplyOutcome?
     var recheckOutcome: ScanRecheck?
     var appliedIDs: [[String]] = []
+    private(set) var batchCalls: [[StagedTrashItem]] = []
+    func preflightRestore(_ items: [StagedTrashItem]) async throws {
+        guard BatchRestorePlan(items: items) != nil else { throw FixtureError.expected }
+    }
+    func restoreBatch(_ items: [StagedTrashItem]) async throws -> BatchRestoreResult {
+        guard let first = items.first, let path = first.originalPath else { throw FixtureError.expected }
+        batchCalls.append(items)
+        return BatchRestoreResult(restored: [.init(trashPath: first.path, restoredPath: path)], failure: "simulated collision")
+    }
     var continuation: CheckedContinuation<AuditSession, Error>?
     nonisolated let started: AsyncStream<Void>
     let events: AsyncStream<Void>.Continuation

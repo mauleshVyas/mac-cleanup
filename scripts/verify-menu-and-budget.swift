@@ -112,6 +112,20 @@ func run() throws {
         return
     }
     let trashReceipt = CommandLine.arguments.contains("--receipt-trash")
+    if CommandLine.arguments.contains("--session-restore") {
+        _ = try get("AXStaticText", "Moved to Trash: 2")
+        try press(get("AXButton", "Review Restore (2)"))
+        let sheet = flatten([try get("AXSheet", "")]).map(label).joined(separator: "\n")
+        for name in ["first", "second"] {
+            try expect(sheet.contains("/fixture/Trash/" + name) && sheet.contains("/fixture/source/" + name), "Missing exact restore pair")
+        }
+        _ = try get("AXButton", "Restore Reviewed Items")
+        try press(get("AXButton", "Cancel"))
+        _ = try until({ find("AXSheet", "") == nil ? root : nil }, "Restore review did not cancel")
+        _ = try get("AXButton", "Review Restore (2)")
+        print("PASS: session history -> read-only preflight -> exact source/destination review -> cancellation")
+        return
+    }
     if CommandLine.arguments.contains("--system-data") {
         _ = try get("AXHeading", "Measured locations")
         _ = try get("AXStaticText", "3 MB")
