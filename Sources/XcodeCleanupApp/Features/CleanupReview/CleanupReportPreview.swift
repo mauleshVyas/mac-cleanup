@@ -17,7 +17,7 @@ enum CleanupReportPreview {
         guard let defaults = UserDefaults(suiteName: suite) else { throw PreviewError.disabled }
         defaults.removePersistentDomain(forName: suite)
         let budget = mode == "budget-alert"
-        let service = try PreviewOperations(selection: mode == "selection", budget: budget)
+        let service = try PreviewOperations(selection: mode == "selection" || mode == "retry-review", budget: budget)
         let model = CleanupModel(defaults: defaults, service: service, notificationDelivery: PreviewNotifications(),
                                  loadPersistedData: false, startMonitoring: false,
                                  storage: MenuBarStorage(capacityReader: {
@@ -26,7 +26,21 @@ enum CleanupReportPreview {
                                      guard mode == "staged-presence" else { return .present }
                                      return item.candidateID == "gone" ? .missing : (item.candidateID == "unknown" ? .unverified : .present)
                                  })
-        if mode == "staged-presence" {
+        if mode == "retry-review" {
+            let original = service.session.payload.candidates.filter(\.isRecommended)
+            guard let review = CleanupReview(auditURL: URL(fileURLWithPath: "/fixture/previous-audit.json"), candidates: original),
+                  let first = original.first, let last = original.last, first.id != last.id else { throw PreviewError.disabled }
+            let value: [String: Any] = ["applied_at": "fixture", "results": [],
+                "skipped": [["id": last.id, "path": last.path ?? "", "label": last.label, "reason": AppStrings.cleanupPreviewBusy]],
+                "failure": AppStrings.cleanupPreviewFailure, "not_attempted_ids": [first.id], "note": AppStrings.cleanupPreviewLabel]
+            let result = try JSONDecoder().decode(ApplyResult.self, from: JSONSerialization.data(withJSONObject: value))
+            let report = CleanupRunReport(result: result, approved: original, warnings: [])
+            model.lastCleanupReport = report
+            model.presentedCleanupReport = report
+            model.rememberUnfinished(report: report, review: review, result: result, payload: service.session.payload,
+                                     policy: model.preferences, project: nil)
+            return model
+        } else if mode == "staged-presence" {
             model.stagedItems = [
                 ("ok", AppStrings.cleanupPreviewCache), ("gone", AppStrings.cleanupPreviewLog),
                 ("unknown", AppStrings.cleanupPreviewPending)

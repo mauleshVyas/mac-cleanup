@@ -24,6 +24,9 @@ struct CleanupReviewSheet: View {
                     size: StorageFormat.bytes(review.bytes)
                 ))
                 .font(.headline)
+                if case .recovered(let previous) = review.scope {
+                    Text(AppStrings.recoveredSelection(review.candidates.count, previous)).font(.subheadline)
+                }
                 Text(review.requestsPermanentReview ? AppStrings.permanentStepDetail : (review.isRecommendedOnly ? AppStrings.quickReviewMessage : AppStrings.reviewOnlyMessage))
                     .foregroundStyle(.secondary)
                 if !review.trashCandidates.isEmpty {
@@ -151,7 +154,7 @@ struct CleanupReviewSheet: View {
         switch review.scope {
         case .recommended: return AppStrings.moveSafeToTrash
         case .row: return AppStrings.moveOne
-        case .selection, .projectBundles: return AppStrings.moveToTrash
+        case .selection, .projectBundles, .recovered: return AppStrings.moveToTrash
         }
     }
 }

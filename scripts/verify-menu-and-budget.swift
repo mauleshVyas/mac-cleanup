@@ -99,6 +99,17 @@ func run() throws {
         return
     }
     let trashReceipt = CommandLine.arguments.contains("--receipt-trash")
+    if CommandLine.arguments.contains("--retry-review") {
+        try press(get("AXButton", "Rescan & Review Unfinished Items"))
+        _ = try get("AXStaticText", "1 of 2 previously reviewed items still qualify")
+        let review = flatten([try get("AXSheet", "")]).map(label).joined(separator: "\n")
+        try expect(review.contains("Example completed build cache") && !review.contains("/private/tmp/mac-cleanup-preview/other"),
+                   "Recovery widened its scope")
+        try press(get("AXButton", "Cancel"))
+        _ = try until({ find("AXSheet", "") == nil ? root : nil }, "Cancel did not dismiss the new review")
+        print("PASS: fresh scan presented only the unchanged item; cancel did not apply cleanup")
+        return
+    }
     if CommandLine.arguments.contains("--staged-presence") {
         for (state, enabled) in [("Still in Trash", true), ("No longer in Trash", false), ("Can’t verify this item", false)] {
             let row = try get("AXCheckBox", state)

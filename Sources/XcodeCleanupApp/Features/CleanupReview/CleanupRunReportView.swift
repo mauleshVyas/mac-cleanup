@@ -56,7 +56,11 @@ struct CleanupRunReportView: View {
                     }
                 }
                 Spacer()
-                Button(AppStrings.cleanupRescan) { model.rescanAfterCleanupReport() }
+                if model.canReviewUnfinished(report) {
+                    Button(AppStrings.recoverSelection) { model.rescanForUnfinished(report) }
+                } else {
+                    Button(AppStrings.cleanupRescan) { model.rescanAfterCleanupReport() }
+                }
                 Button(AppStrings.cleanupDone) { dismiss() }
                     .keyboardShortcut(.defaultAction)
             }

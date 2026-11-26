@@ -29,6 +29,12 @@ extension AppStrings {
     static let cleanupNoConfirmedMoves = "No completed moves or deletions were reported. Rescan to verify the current state."
     static let cleanupRescanFirst = "Rescan and review a fresh selection before another cleanup."
     static let cleanupDone = "Done"
+    static let recoverSelection = "Rescan & Review Unfinished Items…"
+    static let recoveryEmpty = "Nothing to retry. No unchanged, eligible items from the previous review were found."
+    static let recoveryUnavailable = "The scan context changed. Make a fresh selection before cleanup."
+    static func recoveredSelection(_ count: Int, _ previous: Int) -> String {
+        "\(count) of \(previous) previously reviewed items still qualify. Completed, busy, missing or changed items are not selected. Nothing has been retried."
+    }
     static let cleanupRescan = "Rescan Before Cleanup"
     static let cleanupShowTrash = "View Staged Items"
     static let cleanupViewResults = "View Cleanup Results"

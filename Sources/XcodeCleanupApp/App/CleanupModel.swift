@@ -23,6 +23,7 @@ final class CleanupModel {
     var presentedReview: CleanupReview?
     var presentedCleanupReport: CleanupRunReport?
     var lastCleanupReport: CleanupRunReport?
+    private var retryContext: RetryReviewContext?
     private var rescanOnReceiptDismissal = false
     var lastOutcomeMessage: String?
     let storage: MenuBarStorage
@@ -189,7 +190,8 @@ final class CleanupModel {
         runScan(forQuickCleanup: false, preserveSelection: true)
     }
 
-    private func runScan(forQuickCleanup: Bool, scheduled: Bool = false, preserveSelection: Bool = false) {
+    private func runScan(forQuickCleanup: Bool, scheduled: Bool = false, preserveSelection: Bool = false,
+                         recovering: RetryReviewContext? = nil) {
         guard !isWorking, !isPresentingPrompt else { return }
         guard !savedPreferencesUnreadable else { statusMessage = AppStrings.preferencesPaused; return }
         guard preferences.invalidProjectPolicyIDs.isEmpty else {
@@ -248,6 +250,7 @@ final class CleanupModel {
                 selectedIDs = Set(candidates.lazy.filter { retainedSelection.contains($0) }.map(\.id))
                 statusMessage = AppStrings.scanComplete(candidates.count)
                 if forQuickCleanup { presentQuickReview() }
+                if let recovering { finishRecovery(recovering, session: session) }
                 if scheduled {
                     backgroundCheckMessage = AppStrings.backgroundCheckComplete(scanTimestampText)
                 }
@@ -394,6 +397,12 @@ final class CleanupModel {
             let targets = selectedCandidates
             return Set(targets.map(\.id)) == selectedIDs ? targets : []
         case .row: return candidates.filter { $0.id == review.candidates.first?.id }
+        case .recovered:
+            let byID = Dictionary(grouping: candidates, by: \.id)
+            return review.candidates.compactMap { row in
+                guard let hits = byID[row.id], hits.count == 1, hits.first?.isRecommended == true else { return nil }
+                return hits.first
+            }
         case .projectBundles(let id):
             let chosen = Set(review.candidates.map(\.id))
             return projectBundleFindings(for: id)?.eligible.filter { chosen.contains($0.id) } ?? []
@@ -411,6 +420,14 @@ final class CleanupModel {
                 candidates: reviewCandidates(review),
                 allowIrreversible: allowIrreversible
               ), canReadReceiptsBeforeMutation() else { return false }
+        let reviewedPolicy = preferences
+        let priorProject: String?
+        switch review.scope {
+        case .projectBundles(let project): priorProject = project
+        case .recovered: priorProject = retryContext?.projectID
+        default: priorProject = nil
+        }
+        retryContext = nil
         invalidateDiscovery()
         presentedReview = nil
         isWorking = true
@@ -434,6 +451,10 @@ final class CleanupModel {
                 if review.requestsPermanentReview && next == nil { warnings.append(AppStrings.permanentHandoffStopped) }
                 let report = CleanupRunReport(result: outcome.result, approved: review.candidates, warnings: warnings)
                 lastCleanupReport = report
+                if warnings.isEmpty {
+                    rememberUnfinished(report: report, review: review, result: outcome.result, payload: auditSession.payload,
+                                       policy: reviewedPolicy, project: priorProject)
+                }
                 if let next {
                     destination = .staged
                     presentedStagedReview = next
@@ -587,6 +608,47 @@ final class CleanupModel {
         rescanOnReceiptDismissal = false
         presentedCleanupReport = nil
         scan()
+    }
+
+    func canReviewUnfinished(_ report: CleanupRunReport) -> Bool {
+        guard let context = retryContext else { return false }
+        return context.reportID == report.id && context.policy.hasSameDiscoveryPolicy(as: preferences)
+    }
+
+    func rememberUnfinished(report: CleanupRunReport, review: CleanupReview, result: ApplyResult,
+                            payload: AuditPayload, policy: CleanupPreferences, project: String?) {
+        retryContext = CleanupRetrySelection(approved: review.candidates, result: result).map {
+            RetryReviewContext(reportID: report.id, previousAudit: review.auditURL,
+                               home: payload.home, host: payload.host, policy: policy,
+                               previousCount: review.candidates.count, projectID: project, draft: $0)
+        }
+    }
+
+    func rescanForUnfinished(_ report: CleanupRunReport) {
+        guard !isWorking, presentedCleanupReport?.id == report.id, canReviewUnfinished(report),
+              let context = retryContext else { return }
+        presentedCleanupReport = nil
+        runScan(forQuickCleanup: false, preserveSelection: true, recovering: context)
+    }
+
+    private func finishRecovery(_ context: RetryReviewContext, session: AuditSession) {
+        guard !isPresentingPrompt, lastCleanupReport?.id == context.reportID,
+              session.auditURL != context.previousAudit, session.payload.host == context.host,
+              session.payload.home == context.home, context.policy.hasSameDiscoveryPolicy(as: preferences) else {
+            statusMessage = AppStrings.recoveryUnavailable
+            return
+        }
+        var rows = context.draft.unchanged(in: candidates)
+        if let project = context.projectID {
+            let allowed = Set(projectBundleFindings(for: project)?.eligible ?? [])
+            rows = rows.filter(allowed.contains)
+        }
+        guard let review = CleanupReview(auditURL: session.auditURL, candidates: rows,
+                                         scope: .recovered(previousCount: context.previousCount)) else {
+            statusMessage = AppStrings.recoveryEmpty
+            return
+        }
+        presentedReview = review
     }
 
     func cleanupReceiptDidDismiss() {

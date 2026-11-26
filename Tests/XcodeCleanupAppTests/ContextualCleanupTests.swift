@@ -69,6 +69,43 @@ struct ContextualCleanupTests {
         #expect(await f.service.appliedIDs.isEmpty)
     }
 
+    @Test(arguments: [true, false])
+    func rescanAfterFailureRequiresFreshAuditAndCannotRetryBusyOrUnrelatedItems(fresh: Bool) async throws {
+        let f = try await Fixture(); defer { f.close() }
+        let model = f.model
+        model.selectedIDs = ["a", "b"]
+        model.presentSelectedReview()
+        let original = try #require(model.presentedReview)
+        let result = try JSONDecoder().decode(ApplyResult.self, from: Data(#"{"applied_at":"fixture","results":[],"skipped":[{"id":"b","label":"b","reason":"Busy"}],"failure":"Stopped","not_attempted_ids":["a"],"note":"fixture"}"#.utf8))
+        await f.service.setOutcome(.init(result: result, stagedItems: [], trackingWarning: nil))
+        try #require(model.applyReviewedSelection(original, allowIrreversible: false))
+        await model.cleanupTask?.value
+        let report = try #require(model.presentedCleanupReport)
+        try #require(model.canReviewUnfinished(report))
+        model.selectedIDs = ["sim"]
+        let prior = try #require(model.auditSession)
+        if fresh {
+            let next = prior.directoryURL.appendingPathComponent("fresh")
+            await f.service.replaceSession(.init(payload: prior.payload, directoryURL: next, auditURL: next.appendingPathComponent("audit.json"),
+                                                 reportURL: next.appendingPathComponent("report.md"), freeBytes: 9, totalBytes: 10))
+        }
+        model.rescanForUnfinished(report)
+        await model.scanTask?.value
+        #expect(await f.service.appliedIDs.count == 1)
+        #expect(!model.applyReviewedSelection(original, allowIrreversible: false))
+        if fresh {
+            let review = try #require(model.presentedReview)
+            #expect(review.scope == .recovered(previousCount: 2) && review.candidates.map(\.id) == ["a"])
+            #expect(model.isCurrent(review) && !review.requestsPermanentReview)
+            #expect(!model.applyReviewedSelection(review, allowIrreversible: true))
+            model.presentedReview = nil // Cancel.
+            #expect(!model.applyReviewedSelection(review, allowIrreversible: false))
+        } else {
+            #expect(model.presentedReview == nil && model.statusMessage == AppStrings.recoveryUnavailable)
+        }
+        #expect(await f.service.appliedIDs.count == 1)
+    }
+
     @Test(arguments: ["complete", "normal-trash", "partial", "warning", "wrong-identity", "missing-receipt", "wrong-path"])
     func onlyFullyTrackedExplicitRequestsOpenTheSecondReview(_ scenario: String) async throws {
         let f = try await Fixture(); defer { f.close() }
