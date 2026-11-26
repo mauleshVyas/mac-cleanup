@@ -76,7 +76,7 @@ struct StagedActionTests {
     }
 
     @Test(arguments: [true, false])
-    func permanentReceiptSeparatesMissingAndRefreshesOnlyAfterSuccessfulDismissal(partial: Bool) async throws {
+    func permanentReceiptRefreshesOnceEvenAfterPartialDeletionOrAScanFailure(partial: Bool) async throws {
         try await withModel { model, spy in
             let a = receipt("removed"), b = receipt("already-absent"), c = receipt("other")
             let reviewed = partial ? [a, b, c] : [a, b]
@@ -88,6 +88,7 @@ struct StagedActionTests {
             let review = try #require(model.presentedStagedReview)
             try #require(model.deleteStagedPermanently(review))
             await model.cleanupTask?.value
+            await model.scanTask?.value // The spy rejects the audit; the receipt must remain usable.
             let report = try #require(model.presentedCleanupReport)
             #expect(model.lastCleanupReport?.id == report.id && !model.isShowingError)
             #expect(report.deleted.map(\.id) == [a.id] && report.absent.map(\.id) == [b.id])
@@ -95,11 +96,9 @@ struct StagedActionTests {
             #expect(model.stagedItems == [c] && model.scanTask == nil)
             #expect(!model.deleteStagedPermanently(review))
             model.presentedCleanupReport = nil
-            model.cleanupReceiptDidDismiss()
-            #expect((model.scanTask != nil) == !partial)
-            await model.scanTask?.value
-            model.cleanupReceiptDidDismiss()
-            #expect(model.scanTask == nil)
+            model.resumeCleanupRefresh()
+            #expect(model.scanTask == nil && !model.isDiscoveryCurrent)
+            #expect(await spy.scans == 1 && model.recheckMessage != nil)
             #expect(await spy.deleted == [reviewed])
         }
     }
@@ -184,6 +183,7 @@ struct StagedActionTests {
 private actor StagedActionSpy: CleanupOperations {
     enum NoOperation: Error { case fixtureOnly }
     private(set) var deleted: [[StagedTrashItem]] = []
+    private(set) var scans = 0
     private var result: PermanentDeleteResult?
     func setResult(_ result: PermanentDeleteResult) { self.result = result }
     nonisolated let calls: AsyncStream<[StagedTrashItem]>
@@ -202,7 +202,10 @@ private actor StagedActionSpy: CleanupOperations {
 
     func restore(_ item: StagedTrashItem) async throws -> TrashRestoreResult { throw NoOperation.fixtureOnly }
     func audit(scanRoots: [URL], preferences: CleanupPreferences, requireIdle: Bool,
-               progress: @escaping @Sendable (ScanStage) -> Void) async throws -> AuditSession { throw NoOperation.fixtureOnly }
+               progress: @escaping @Sendable (ScanStage) -> Void) async throws -> AuditSession {
+        scans += 1
+        throw NoOperation.fixtureOnly
+    }
     func recheck(_ issue: ScanIssue, preferences: CleanupPreferences,
                  progress: @escaping @Sendable (ScanStage) -> Void) async throws -> ScanRecheck { throw NoOperation.fixtureOnly }
     func apply(auditSession: AuditSession, selectedIDs: [String],

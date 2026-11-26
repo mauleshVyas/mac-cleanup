@@ -193,3 +193,10 @@ The local universal ZIP is `dist/share.wcfKGw/Mac-Cleanup-2.9.0-universal.zip`. 
 - [x] Built revision `6f98339` with the existing version metadata, 2.9.0 (22). Verified both architecture slices target macOS 14, the bundled scanner matches source, and the original icon is unchanged. The signed app is packaged in `dist/share.eebrBb/Mac-Cleanup-2.9.0-universal.zip`.
 - [x] Quit the verified 2.7.0 (19) normally and atomically exchanged the bundles. The original app remains intact at `dist/install-latest.C2wAgq/Mac Cleanup.app`. Both signatures passed and both executables matched their pre-swap hashes.
 - [x] Launched the latest build from `/Applications/Mac Cleanup.app` in a new process. The native accessibility tree exposed Cleanup History; saved cleanup preferences and staged Trash receipts had identical checksums before and after the upgrade. This was a local installation, not notarization or a cleanup.
+
+### Refresh live results after cleanup
+
+- [x] Reproduce stale results after Trash; cover partial permanent deletion and cancellation of the second confirmation.
+- [x] Retire obsolete scan results and automatically run one read-only scan without retrying cleanup or interrupting a confirmation.
+- [x] Verify the live list, retained selections, receipt and cancellation with isolated tests and native accessibility checks.
+- [x] Document the verified behavior. All 180 Swift and 105 scanner tests passed. The isolated macOS Accessibility fixture confirmed that after a simulated move and receipt dismissal the original row was gone and the untouched row remained selectable. No user files were cleaned.

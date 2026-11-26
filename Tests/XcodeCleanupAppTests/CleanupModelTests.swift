@@ -18,6 +18,7 @@ actor FakeCleanup: CleanupOperations {
     var applyOutcome: ApplyOutcome?
     var recheckOutcome: ScanRecheck?
     var appliedIDs: [[String]] = []
+    private(set) var fullScans = 0
     private(set) var batchCalls: [[StagedTrashItem]] = []
     func preflightRestore(_ items: [StagedTrashItem]) async throws {
         guard BatchRestorePlan(items: items) != nil else { throw FixtureError.expected }
@@ -42,9 +43,10 @@ actor FakeCleanup: CleanupOperations {
     func replaceSession(_ session: AuditSession) { nextSession = session }
     func setOutcome(_ value: ApplyOutcome) { applyOutcome = value }
     func setRecheckOutcome(_ value: ScanRecheck) { recheckOutcome = value }
-    func complete() { continuation?.resume(returning: session); continuation = nil }
+    func complete() { continuation?.resume(returning: nextSession ?? session); continuation = nil }
     func audit(scanRoots: [URL], preferences: CleanupPreferences, requireIdle: Bool,
                progress: @escaping @Sendable (ScanStage) -> Void) async throws -> AuditSession {
+        fullScans += 1
         progress(.bundles)
         if delayed {
             return try await withCheckedThrowingContinuation { continuation in
@@ -207,7 +209,13 @@ struct CleanupModelTests {
         #expect(!model.isDiscoveryCurrent)
         #expect(!model.isCurrent(review))
         #expect(model.isShowingError)
-        #expect(model.auditSession != nil)
+        #expect(model.auditSession == nil)
+        #expect(model.scanTask == nil) // Don't put a scan error on top of a mutation error.
+        model.isShowingError = false
+        model.resumeCleanupRefresh()
+        await model.scanTask?.value
+        #expect(!model.isDiscoveryCurrent && model.candidates.isEmpty) // The fake returns the retired audit.
+        #expect(model.recheckMessage == AppStrings.cleanupStaleAudit)
     }
 
     @Test(.timeLimit(.minutes(1))) func scopedRecheckCannotCreateHistoryOrCleanupAuthority() async throws {

@@ -112,6 +112,45 @@ func run() throws {
         return
     }
     let trashReceipt = CommandLine.arguments.contains("--receipt-trash")
+    if CommandLine.arguments.contains("--cleanup-refresh") {
+        let moved = "Example completed build cache", kept = "Example package cache"
+        let path = "/private/tmp/mac-cleanup-refresh-preview/"
+        let first = try get("AXCheckBox", moved)
+        let second = try get("AXCheckBox", kept)
+        try expect((attr(first, kAXValueAttribute) as? NSNumber)?.boolValue == false
+                   && (attr(second, kAXValueAttribute) as? NSNumber)?.boolValue == false, "Expected a fresh unchecked fixture")
+        try press(first)
+        try press(get("AXButton", "Move to Trash…"))
+        let review = flatten([try get("AXSheet", "")])
+        let reviewed = review.map(label).joined(separator: "\n")
+        try expect(reviewed.contains(path + "cache") && !reviewed.contains(path + "other") && !reviewed.contains(path + "protected")
+                   && reviewed.contains("1 item ·"), "Refusing to confirm anything except the single synthetic fixture move")
+        guard let confirm = review.first(where: { string($0, kAXRoleAttribute) == "AXButton"
+            && label($0).trimmingCharacters(in: .whitespacesAndNewlines) == "Move Selected to Trash" }) else {
+            throw CheckFailure("Missing exact reviewed move confirmation")
+        }
+        try press(confirm)
+        _ = try get("AXStaticText", "Moved to Trash: 1")
+        try press(get("AXButton", "Done"))
+        _ = try until({ find("AXSheet", "") == nil ? root : nil }, "Done did not dismiss the receipt")
+        let remaining = try until({
+            guard let browser = find("AXWindow", "Caches & Installers") else { return nil }
+            let contents = flatten([browser])
+            guard !contents.contains(where: { label($0).contains(moved) }),
+                  let row = contents.first(where: { string($0, kAXRoleAttribute) == "AXCheckBox" && label($0).contains(kept) }),
+                  (attr(row, kAXEnabledAttribute) as? NSNumber)?.boolValue == true else { return nil }
+            return row
+        }, "After Done, the moved row remained, or the untouched row was missing or disabled")
+        try expect((attr(remaining, kAXValueAttribute) as? NSNumber)?.boolValue == false, "Remaining candidate was unexpectedly selected")
+        try press(remaining)
+        _ = try until({
+            guard let row = find("AXCheckBox", kept), (attr(row, kAXValueAttribute) as? NSNumber)?.boolValue == true,
+                  find("AXCheckBox", moved) == nil, find("AXSheet", "") == nil else { return nil }
+            return row
+        }, "Remaining candidate could not be selected independently")
+        print("PASS: one simulated move → receipt Done → moved row gone and untouched row selectable without manual rescan")
+        return
+    }
     if CommandLine.arguments.contains("--session-restore") {
         _ = try get("AXStaticText", "Moved to Trash: 2")
         try press(get("AXButton", "Review Restore (2)"))

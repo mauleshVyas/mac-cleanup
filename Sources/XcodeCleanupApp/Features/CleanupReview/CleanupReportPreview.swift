@@ -19,8 +19,9 @@ enum CleanupReportPreview {
         defaults.removePersistentDomain(forName: suite)
         let budget = mode == "budget-alert" || mode == "workspace-growth"
         let watchBanner = mode == "ready-watch-banner" && Bundle.main.bundleIdentifier == "com.codex.mac-cleanup.budget-fixture"
-        let service = try PreviewOperations(selection: ["selection", "retry-review", "ready-watch", "planner"].contains(mode) || watchBanner,
-                                            budget: budget, systemData: mode == "system-data")
+        let cleanupRefresh = mode == "cleanup-refresh"
+        let service = try PreviewOperations(selection: ["selection", "retry-review", "ready-watch", "planner"].contains(mode) || watchBanner || cleanupRefresh,
+                                            budget: budget, systemData: mode == "system-data", cleanupRefresh: cleanupRefresh)
         let model = CleanupModel(defaults: defaults, service: service, notificationDelivery: PreviewNotifications(watchBanner: watchBanner),
                                  loadPersistedData: false, startMonitoring: false,
                                  storage: MenuBarStorage(capacityReader: {
@@ -107,7 +108,7 @@ enum CleanupReportPreview {
                 }
             }
             return model
-        } else if mode == "selection" {
+        } else if mode == "selection" || cleanupRefresh {
             model.destination = .caches
             model.scan()
             return model
@@ -187,23 +188,34 @@ enum CleanupReportPreview {
 }
 
 private enum PreviewError: Error { case disabled }
-private struct PreviewOperations: CleanupOperations {
+private actor PreviewOperations: CleanupOperations {
     func preflightRestore(_ items: [StagedTrashItem]) async throws {
         guard items.count == 2, items.allSatisfy({ $0.path.hasPrefix("/fixture/Trash/") }) else { throw PreviewError.disabled }
     }
-    let session: AuditSession
-    init(selection: Bool, budget: Bool, systemData: Bool) throws {
+    nonisolated let session: AuditSession
+    private let cleanupRefresh: Bool
+    private var postMoveSession: AuditSession?
+
+    init(selection: Bool, budget: Bool, systemData: Bool, cleanupRefresh: Bool) throws {
+        self.cleanupRefresh = cleanupRefresh
+        session = try Self.makeSession(selection: selection, budget: budget, systemData: systemData, cleanupRefresh: cleanupRefresh)
+    }
+
+    private static func makeSession(selection: Bool, budget: Bool, systemData: Bool,
+                                    cleanupRefresh: Bool, movedIDs: Set<String> = []) throws -> AuditSession {
+        let root = URL(fileURLWithPath: cleanupRefresh ? "/private/tmp/mac-cleanup-refresh-preview" : "/private/tmp/mac-cleanup-preview")
+        let fixtureRoot = root.path + "/"
         let candidates: [[String: Any]] = selection ? [
             ("cache", AppStrings.cleanupPreviewCache, false), ("other", AppStrings.cleanupPreviewOther, false),
             ("protected", AppStrings.cleanupPreviewProtected, true)
-        ].enumerated().map { index, entry in
+        ].enumerated().compactMap { index, entry in
             let (id, label, locked) = entry
-            return ["id": "cache:" + id, "label": label, "category": "Caches", "path": "/private/tmp/mac-cleanup-preview/" + id,
+            guard !movedIDs.contains("cache:" + id) else { return nil }
+            return ["id": "cache:" + id, "label": label, "category": "Caches", "path": fixtureRoot + id,
                     "bytes": 1048576, "risk": locked ? "preserve" : "regenerable", "action": locked ? "report-only" : "trash-path",
                     "reason": AppStrings.cleanupPreviewLabel, "evidence": [], "regeneration_cost": AppStrings.cleanupPreviewLabel,
                     "fingerprint": ["device": 1, "inode": index + 1, "uid": 501, "modified_ns": 3, "bytes": 1048576]]
         } : []
-        let fixtureRoot = "/private/tmp/mac-cleanup-preview/"
         let measured: [[String: Any]] = systemData ? ["build", "build/nested", "logs"].enumerated().map { index, path in
             ["id": "storage:" + fixtureRoot + path, "label": path, "category": AppStrings.cleanupPreviewCache,
              "path": fixtureRoot + path, "bytes": (3 - index) * 1_048_576]
@@ -211,25 +223,30 @@ private struct PreviewOperations: CleanupOperations {
         let issues: [[String: Any]] = systemData ? [["id": "denied", "kind": "measurement", "group": "access",
             "source": "mail", "path": fixtureRoot + "unreadable", "detail": AppStrings.coverageNotes]] : []
         let data = try budget ? BudgetReviewFixture.data() : JSONSerialization.data(withJSONObject: [
-            "schema_version": 2, "created_at": "fixture", "host": "fixture", "home": "/private/tmp/mac-cleanup-preview",
+            "schema_version": 2, "created_at": "fixture", "host": "fixture", "home": root.path,
             "applications": "/Applications", "candidate_bytes": 0, "actionable_bytes": 0, "bytes_by_risk": [:], "candidates": candidates,
             "storage_measurements": measured, "scan_issues": issues
         ])
         let payload = try JSONDecoder().decode(AuditPayload.self, from: data)
-        let root = URL(fileURLWithPath: "/private/tmp/mac-cleanup-preview")
-        session = AuditSession(payload: payload, directoryURL: root, auditURL: root.appendingPathComponent("audit.json"),
-                               reportURL: root.appendingPathComponent("report.md"), freeBytes: 100, totalBytes: 1000)
+        return AuditSession(payload: payload, directoryURL: root, auditURL: root.appendingPathComponent(movedIDs.isEmpty ? "audit.json" : "post-move-audit.json"),
+                            reportURL: root.appendingPathComponent("report.md"), freeBytes: 100, totalBytes: 1000)
     }
     func audit(scanRoots: [URL], preferences: CleanupPreferences, requireIdle: Bool,
-               progress: @escaping @Sendable (ScanStage) -> Void) async throws -> AuditSession { session }
+               progress: @escaping @Sendable (ScanStage) -> Void) async throws -> AuditSession { postMoveSession ?? session }
     func recheck(_ issue: ScanIssue, preferences: CleanupPreferences,
                  progress: @escaping @Sendable (ScanStage) -> Void) async throws -> ScanRecheck { throw PreviewError.disabled }
     func apply(auditSession: AuditSession, selectedIDs: [String], allowIrreversibleSimulatorDeletion: Bool) async throws -> ApplyOutcome {
         guard !allowIrreversibleSimulatorDeletion else { throw PreviewError.disabled }
+        if cleanupRefresh {
+            // This rehearsal permits one exact simulated move. It never accesses these paths on disk.
+            guard postMoveSession == nil, selectedIDs == ["cache:cache"], auditSession.auditURL == session.auditURL else {
+                throw PreviewError.disabled
+            }
+        }
         let items = try selectedIDs.map { id -> StagedTrashItem in
             guard let item = session.payload.candidates.first(where: { $0.id == id && $0.isRecommended }),
                   let fp = item.fingerprint else { throw PreviewError.disabled }
-            return StagedTrashItem(candidateID: id, label: item.label, path: "/private/tmp/mac-cleanup-preview/Trash/" + id,
+            return StagedTrashItem(candidateID: id, label: item.label, path: session.directoryURL.appendingPathComponent("Trash/" + id).path,
                 logicalBytes: item.bytes, device: fp.device, inode: fp.inode, owner: fp.owner,
                 modifiedNanoseconds: fp.modifiedNanoseconds, stagedAt: .now, originalPath: item.path, cleanupSessionID: "fixture")
         }
@@ -237,6 +254,10 @@ private struct PreviewOperations: CleanupOperations {
             "applied_at": "fixture", "results": items.map { ["id": $0.candidateID, "path": $0.path, "result": "moved-to-trash"] },
             "note": AppStrings.cleanupPreviewLabel
         ]))
+        if cleanupRefresh {
+            postMoveSession = try Self.makeSession(selection: true, budget: false, systemData: false,
+                                                   cleanupRefresh: true, movedIDs: Set(selectedIDs))
+        }
         return ApplyOutcome(result: result, stagedItems: items, trackingWarning: nil)
     }
     func restore(_ item: StagedTrashItem) async throws -> TrashRestoreResult { throw PreviewError.disabled }

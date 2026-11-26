@@ -122,6 +122,45 @@ struct ContextualCleanupTests {
         #expect(await f.service.appliedIDs.count == 1)
     }
 
+    @Test(arguments: [false, true])
+    func completedMoveRefreshesBehindReceiptAndUsesNewInventory(recreated: Bool) async throws {
+        let f = try await Fixture(); defer { f.close() }
+        let model = f.model, prior = try #require(model.auditSession)
+        model.selectedIDs = ["b"] // An unrelated checked row should survive only if it still matches.
+        model.presentCandidateAction(on: try f.item("a"))
+        let review = try #require(model.presentedReview), receipt = f.receipt("a")
+        let result = try JSONDecoder().decode(ApplyResult.self, from: Data(#"{"applied_at":"fixture","note":"","results":[{"id":"a","result":"moved-to-trash","path":"/fixture/Trash/a"}],"failure":"Later item changed."}"#.utf8))
+        await f.service.setOutcome(.init(result: result, stagedItems: [receipt], trackingWarning: nil))
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(prior.payload)) as? [String: Any])
+        var rows = try #require(json["candidates"] as? [[String: Any]])
+        if recreated {
+            var fp = try #require(rows[0]["fingerprint"] as? [String: Any]); fp["inode"] = 10
+            rows[0]["fingerprint"] = fp
+        } else { rows.removeFirst() }
+        json["candidates"] = rows
+        let payload = try JSONDecoder().decode(AuditPayload.self, from: JSONSerialization.data(withJSONObject: json))
+        let next = prior.directoryURL.appendingPathComponent("next")
+        await f.service.replaceSession(.init(payload: payload, directoryURL: next, auditURL: next.appendingPathComponent("audit.json"),
+                                             reportURL: next.appendingPathComponent("report.md"), freeBytes: 10, totalBytes: 100))
+        await f.service.delayNext()
+        try #require(model.applyReviewedSelection(review, allowIrreversible: false))
+        await model.cleanupTask?.value
+        let report = try #require(model.presentedCleanupReport)
+        #expect(model.candidates.isEmpty && !model.isDiscoveryCurrent)
+        let scan = try #require(model.scanTask)
+        var started = f.service.started.makeAsyncIterator()
+        _ = await started.next()
+        #expect(report.moved.map(\.id) == ["a"] && model.stagedItems == [receipt])
+        await f.service.complete()
+        await scan.value
+        #expect(model.isDiscoveryCurrent && model.presentedCleanupReport?.id == report.id)
+        #expect(model.selectedIDs == ["b"] && model.candidates.contains { $0.id == "b" })
+        #expect(model.candidates.first(where: { $0.id == "a" })?.fingerprint?.inode == (recreated ? 10 : nil))
+        model.presentedCleanupReport = nil
+        #expect(await f.service.fullScans == 2 && f.model.scanTask == nil)
+        #expect(await f.service.appliedIDs == [["a"]])
+    }
+
     @Test(arguments: ["complete", "normal-trash", "partial", "warning", "wrong-identity", "missing-receipt", "wrong-path"])
     func onlyFullyTrackedExplicitRequestsOpenTheSecondReview(_ scenario: String) async throws {
         let f = try await Fixture(); defer { f.close() }
@@ -148,7 +187,11 @@ struct ContextualCleanupTests {
             let final = try #require(model.presentedStagedReview)
             #expect(final.items == [receipt])
             #expect(model.presentedCleanupReport == nil)
+            #expect(model.scanTask == nil && model.candidates.isEmpty)
             model.presentedStagedReview = nil
+            model.resumeCleanupRefresh()
+            await model.scanTask?.value
+            #expect(await f.service.fullScans == 2)
             #expect(model.stagedItems.contains(receipt) && model.stagedItems.contains(old))
             #expect(!model.deleteStagedPermanently(final))
         } else {

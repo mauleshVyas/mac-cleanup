@@ -28,6 +28,10 @@ extension AppStrings {
     static let cleanupNothingMoved = "No items were moved or deleted."
     static let cleanupNoConfirmedMoves = "No completed moves or deletions were reported. Rescan to verify the current state."
     static let cleanupRescanFirst = "Rescan and review a fresh selection before another cleanup."
+    static let cleanupRefreshing = "Refreshing the results list. You can close this receipt."
+    static let cleanupRefreshed = "The results list is up to date. This receipt records the earlier cleanup."
+    static let cleanupStaleAudit = "The scan returned the inventory from before cleanup. Rescan to see current files."
+    static func cleanupRefreshFailed(_ reason: String) -> String { "The results list couldn't be refreshed. \(reason)" }
     static let cleanupDone = "Done"
     static let recoverSelection = "Rescan & Review Unfinished Items…"
     static let recoveryEmpty = "Nothing to retry. No unchanged, eligible items from the previous review were found."

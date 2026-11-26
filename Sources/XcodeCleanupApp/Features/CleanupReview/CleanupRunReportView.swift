@@ -48,7 +48,9 @@ struct CleanupRunReportView: View {
                     rows(report.absent, title: AppStrings.cleanupAbsentSection)
                     rows(report.moved, title: AppStrings.cleanupMovedSection)
                     rows(report.deleted, title: AppStrings.cleanupDeletedSection)
-                    Text(AppStrings.cleanupRescanFirst).font(.callout)
+                    Text(model.isScanning ? AppStrings.cleanupRefreshing :
+                         model.isDiscoveryCurrent ? AppStrings.cleanupRefreshed :
+                         model.recheckMessage ?? AppStrings.cleanupRescanFirst).font(.callout)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
@@ -65,7 +67,8 @@ struct CleanupRunReportView: View {
                 Spacer()
                 if model.canReviewUnfinished(report) {
                     Button(AppStrings.recoverSelection) { model.rescanForUnfinished(report) }
-                } else {
+                        .disabled(model.isWorking)
+                } else if !model.isWorking && !model.isDiscoveryCurrent {
                     Button(AppStrings.cleanupRescan) { model.rescanAfterCleanupReport() }
                 }
                 Button(AppStrings.cleanupDone) { dismiss() }

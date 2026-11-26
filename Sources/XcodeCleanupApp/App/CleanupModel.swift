@@ -29,7 +29,9 @@ final class CleanupModel {
     var presentedCleanupReport: CleanupRunReport?
     var lastCleanupReport: CleanupRunReport?
     private var retryContext: RetryReviewContext?
-    private var rescanOnReceiptDismissal = false
+    // Non-nil, even when empty, means a cleanup needs one new inventory.
+    private var pendingCleanupSelection: Set<CleanupCandidate>?
+    private var retiredAuditURL: URL?
     var lastOutcomeMessage: String?
     let storage: MenuBarStorage
     let plannerVolumeDevice: UInt64?
@@ -149,8 +151,12 @@ final class CleanupModel {
     deinit { monitorTask?.cancel(); scanTask?.cancel() }
 
     var isPresentingPrompt: Bool {
+        presentedCleanupReport != nil || hasBlockingPrompt
+    }
+
+    private var hasBlockingPrompt: Bool {
         presentedReview != nil || presentedStagedReview != nil || restoringItem != nil || batchReview != nil
-            || presentedCleanupReport != nil || isShowingError || editingProject != nil || editingGrowthProject != nil
+            || isShowingError || editingProject != nil || editingGrowthProject != nil
     }
 
     var canStartQuickCleanup: Bool {
@@ -202,15 +208,22 @@ final class CleanupModel {
     }
 
     func runScan(forQuickCleanup: Bool, scheduled: Bool = false, preserveSelection: Bool = false,
-                 recovering: RetryReviewContext? = nil, readyID: UUID? = nil) {
-        guard !isWorking, !isPresentingPrompt else { return }
+                 recovering: RetryReviewContext? = nil, readyID: UUID? = nil, postCleanup: Bool = false) {
+        // A receipt is historical, so a read-only refresh may run underneath it.
+        // Never allow this exception for a scan that can navigate or open a review.
+        let canScanUnderReceipt = postCleanup && pendingCleanupSelection != nil &&
+            !forQuickCleanup && !scheduled && recovering == nil && readyID == nil
+        guard !isWorking, !hasBlockingPrompt, presentedCleanupReport == nil || canScanUnderReceipt else { return }
         guard !savedPreferencesUnreadable else { statusMessage = AppStrings.preferencesPaused; return }
         guard preferences.invalidProjectPolicyIDs.isEmpty else {
             statusMessage = AppStrings.invalidProjectRules
             return
         }
-        let retainedSelection = forQuickCleanup || preserveSelection || destination == .projectBundles ? Set(selectedCandidates) : []
         guard let runID = scanLifecycle.begin() else { return }
+        let retainedSelection = pendingCleanupSelection.map { selection in
+            selection.filter { selectedIDs.contains($0.id) }
+        } ?? (forQuickCleanup || preserveSelection || destination == .projectBundles ? Set(selectedCandidates) : [])
+        pendingCleanupSelection = nil
         isWorking = true
         scanStage = .preparing
         scanStartedAt = .now
@@ -242,6 +255,13 @@ final class CleanupModel {
                     schedule.deferred(at: .now, reason: AppStrings.policyChanged)
                     return
                 }
+                guard session.auditURL != retiredAuditURL else {
+                    recheckMessage = AppStrings.cleanupStaleAudit
+                    statusMessage = AppStrings.scanFailed
+                    schedule.deferred(at: .now, reason: AppStrings.cleanupStaleAudit)
+                    return
+                }
+                retiredAuditURL = nil
                 auditSession = session
                 systemData = SystemDataBreakdown(payload: session.payload)
                 scanIssues = session.payload.scanIssues ?? []
@@ -279,6 +299,9 @@ final class CleanupModel {
                 if scheduled {
                     backgroundCheckMessage = AppStrings.backgroundCheckDeferred(error.localizedDescription)
                     statusMessage = AppStrings.backgroundCheckSkipped
+                } else if postCleanup, presentedCleanupReport != nil {
+                    recheckMessage = AppStrings.cleanupRefreshFailed(error.localizedDescription)
+                    statusMessage = AppStrings.scanFailed
                 } else {
                     errorMessage = error.localizedDescription
                     isShowingError = true
@@ -488,8 +511,13 @@ final class CleanupModel {
                 statusMessage = report.title
                 isWorking = false
                 storage.refresh()
+                if !report.moved.isEmpty || !report.deleted.isEmpty {
+                    retireCleanupInventory()
+                    resumeCleanupRefresh()
+                }
             } catch {
                 journal.recordUnconfirmed(kind: .cleanup, count: review.candidates.count)
+                retireCleanupInventory()
                 finishCleanup(summary: nil, problems: [error.localizedDescription])
             }
         }
@@ -530,11 +558,12 @@ final class CleanupModel {
                 statusMessage = report.title
                 isWorking = false
                 storage.refresh()
-                // Keep the post-deletion refresh, without replacing the receipt or competing for its sheet.
-                rescanOnReceiptDismissal = report.problems.isEmpty && report.unfinished.isEmpty
                 presentedCleanupReport = report
+                if !gone.isEmpty { retireCleanupInventory() }
+                resumeCleanupRefresh()
             } catch {
                 journal.recordUnconfirmed(kind: .permanent, count: reviewedItems.count)
+                retireCleanupInventory()
                 finishCleanup(summary: nil, problems: [error.localizedDescription])
             }
         }
@@ -671,9 +700,8 @@ final class CleanupModel {
 
     func rescanAfterCleanupReport() {
         guard !isWorking, presentedCleanupReport != nil else { return }
-        rescanOnReceiptDismissal = false
         presentedCleanupReport = nil
-        scan()
+        scanPreservingSelection()
     }
 
     func canReviewUnfinished(_ report: CleanupRunReport) -> Bool {
@@ -719,10 +747,19 @@ final class CleanupModel {
         presentedReview = review
     }
 
-    func cleanupReceiptDidDismiss() {
-        guard rescanOnReceiptDismissal else { return }
-        rescanOnReceiptDismissal = false
-        scan()
+    private func retireCleanupInventory() {
+        if let session = auditSession { retiredAuditURL = session.auditURL }
+        if pendingCleanupSelection == nil { pendingCleanupSelection = Set(selectedCandidates) }
+        auditSession = nil
+        scanCompletedAt = nil
+        systemData = nil
+        scanIssues = []
+        recheckMessage = nil
+    }
+
+    func resumeCleanupRefresh() {
+        guard pendingCleanupSelection != nil else { return }
+        runScan(forQuickCleanup: false, postCleanup: true)
     }
 
     private func preferencesDidChange(from old: CleanupPreferences) {

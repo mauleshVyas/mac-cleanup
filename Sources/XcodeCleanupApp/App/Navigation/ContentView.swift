@@ -61,7 +61,7 @@ struct ContentView: View {
         .sheet(item: $model.batchReview) { review in
             SessionRestoreReviewSheet(model: model, review: review)
         }
-        .sheet(item: $model.presentedCleanupReport, onDismiss: model.cleanupReceiptDidDismiss) { report in
+        .sheet(item: $model.presentedCleanupReport) { report in
             CleanupRunReportView(report: report, model: model)
         }
         .alert(AppStrings.cleanupError, isPresented: $model.isShowingError) {
@@ -81,6 +81,7 @@ struct ContentView: View {
             model.filter = .all
         }
         .onChange(of: model.isWorking || model.isPresentingPrompt, initial: true) {
+            model.resumeCleanupRefresh()
             model.resumeReadyReview()
             model.resumeBudgetAlert()
         }

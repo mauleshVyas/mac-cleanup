@@ -1,5 +1,7 @@
 # Interaction lessons
 
+- A cleanup receipt is history, not the current inventory. After a mutation, verify the list the user returns to, including partial success and cancellation of a follow-up confirmation; it must not require a manual rescan.
+
 - A selection needs a visible next action beside its count and size. Do not make
   an icon-only window toolbar the only path from a checked row to cleanup.
 - Menu titles must distinguish the clicked row from a checked group. Test the

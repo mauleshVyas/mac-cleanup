@@ -10,6 +10,7 @@ where a feature belongs, which layer can perform cleanup, and how to verify a ch
 
 ### In the checkout since 2.9.0
 
+- After a move to Trash or permanent deletion, the old list clears and a new scan starts automatically. You can close the receipt while it runs. A pending permanent-delete confirmation comes first; cancelling it still refreshes the list without deleting anything from Trash.
 - If cleanup skipped a busy, rebuildable file, choose **Notify When Ready** on its receipt. Watches expire after seven days. An idle scheduled scan can send one alert; opening it rechecks the item and shows a new review. Cancel a watch in **Settings → Notifications**.
 - **System Data** lists the largest measured locations and separates missing readings from real zeros. The sizes aren't Apple's System Data total or an estimate of what you can reclaim.
 - **Cleanup History** keeps 50 local summaries, including observed disk-space changes. Use **Review Restore** on a session to inspect every remaining tracked source and original destination. Existing destinations aren't merged or overwritten.
