@@ -9,6 +9,12 @@ usage() {
     print -u2 "Builds and submits Mac Cleanup to Apple. Use --help for the release runbook."
 }
 fail() { print -ru2 -- "Release stopped: $*"; exit 1; }
+verify_universal() {
+    local slices
+    slices=$(/usr/bin/lipo -archs "$1") || fail 'Could not inspect executable architectures.'
+    [[ " $slices " == *" arm64 "* && " $slices " == *" x86_64 "* ]] ||
+        fail "Expected a universal arm64/x86_64 executable; found: $slices"
+}
 if (( $# == 1 )) && [[ $1 == --help ]]; then
     usage
     print -u2 'See Support/Developer-ID-Release.md. Do not pass passwords or private keys.'
@@ -47,7 +53,7 @@ trap 'exit 1' HUP INT TERM
 app="$work/input/Mac Cleanup.app"
 /usr/bin/ditto -x -k "$share" "$work/input"
 /usr/bin/codesign --verify --deep --strict "$app"
-/usr/bin/lipo "$app/Contents/MacOS/XcodeCleanupApp" -verify_arch arm64 x86_64
+verify_universal "$app/Contents/MacOS/XcodeCleanupApp"
 
 # Today's SwiftPM bundle contains only resource files. New nested code needs an
 # explicit inside-out signing plan, not blanket recursive signing.
@@ -76,7 +82,7 @@ archive="${share:t:r}-notarized.zip"
 /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" "$work/$archive"
 /usr/bin/ditto -x -k "$work/$archive" "$work/verification"
 delivered="$work/verification/Mac Cleanup.app"
-/usr/bin/lipo "$delivered/Contents/MacOS/XcodeCleanupApp" -verify_arch arm64 x86_64
+verify_universal "$delivered/Contents/MacOS/XcodeCleanupApp"
 /usr/bin/codesign --verify --deep --strict --all-architectures "$delivered"
 /usr/bin/codesign --verify --strict --all-architectures -R "$requirement" "$delivered"
 /usr/bin/xcrun stapler validate "$delivered"
