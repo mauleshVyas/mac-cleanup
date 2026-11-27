@@ -8,6 +8,7 @@
 import Foundation
 
 public enum CleanupNotificationKind: String, Codable, Sendable {
+    case criticalSpace
     case lowSpace
     case cleanupOpportunity
     case workspaceBudget
@@ -60,6 +61,7 @@ public struct CleanupNotificationState: Codable, Equatable, Sendable {
     public private(set) var lastLowSpaceSentAt: Date?
     public private(set) var lastCleanupSentAt: Date?
     public private(set) var lastCleanupScanID: String?
+    private var criticalSpaceEpisode: CriticalSpaceEpisode?
     private var workspaceObservations: [String: WorkspaceBudgetObservation] = [:]
 
     public init(lastLowSpaceSentAt: Date? = nil, lastCleanupSentAt: Date? = nil) {
@@ -70,7 +72,7 @@ public struct CleanupNotificationState: Codable, Equatable, Sendable {
     public var workspaceObservationCount: Int { workspaceObservations.count }
 
     enum CodingKeys: String, CodingKey {
-        case lastLowSpaceSentAt, lastCleanupSentAt, lastCleanupScanID, workspaceObservations
+        case lastLowSpaceSentAt, lastCleanupSentAt, lastCleanupScanID, workspaceObservations, criticalSpaceEpisode
     }
 
     public init(from decoder: Decoder) throws {
@@ -78,11 +80,30 @@ public struct CleanupNotificationState: Codable, Equatable, Sendable {
         lastLowSpaceSentAt = try values.decodeIfPresent(Date.self, forKey: .lastLowSpaceSentAt)
         lastCleanupSentAt = try values.decodeIfPresent(Date.self, forKey: .lastCleanupSentAt)
         lastCleanupScanID = try values.decodeIfPresent(String.self, forKey: .lastCleanupScanID)
+        criticalSpaceEpisode = try values.decodeIfPresent(CriticalSpaceEpisode.self, forKey: .criticalSpaceEpisode)
         let decoded = try values.decodeIfPresent([String: WorkspaceBudgetObservation].self, forKey: .workspaceObservations) ?? [:]
         for id in decoded.keys.sorted().prefix(Self.maximumWorkspaceObservations) {
             guard let observation = decoded[id], observation.workspace.id == id else { continue }
             workspaceObservations[id] = observation
         }
+    }
+
+    /// Record actual capacity readings before evaluating notifications. Unknown readings
+    /// cannot prove recovery, and previews must not start or rearm an episode.
+    public mutating func observeFreeSpace(_ bytes: UInt64?) {
+        guard let bytes else { return }
+        if bytes >= CleanupNotificationPolicy.criticalSpaceBytes {
+            criticalSpaceEpisode = nil
+        } else if criticalSpaceEpisode == nil {
+            criticalSpaceEpisode = CriticalSpaceEpisode(id: UUID(), delivered: false)
+        }
+    }
+
+    fileprivate func criticalSpaceDecision(freeBytes: UInt64) -> CleanupNotificationDecision? {
+        guard let episode = criticalSpaceEpisode, !episode.delivered else { return nil }
+        return CleanupNotificationDecision(id: "criticalSpace:\(episode.id.uuidString)", kind: .criticalSpace,
+            bytes: freeBytes, thresholdBytes: CleanupNotificationPolicy.criticalSpaceBytes,
+            workspaceID: nil, workspaceName: nil, eventID: episode.id.uuidString)
     }
 
     /// Call only for an accepted scan. `scope` identifies the complete discovery
@@ -128,9 +149,14 @@ public struct CleanupNotificationState: Codable, Equatable, Sendable {
     }
 
     /// Do not call on rejected, failed, or merely attempted delivery. A stale
-    /// completion cannot consume a newer workspace crossing.
+    /// completion cannot consume a newer capacity episode or workspace crossing.
     public mutating func recordSuccessfulDelivery(_ decision: CleanupNotificationDecision, at now: Date) {
         switch decision.kind {
+        case .criticalSpace:
+            guard let episode = criticalSpaceEpisode, !episode.delivered,
+                  episode.id.uuidString == decision.eventID else { return }
+            criticalSpaceEpisode?.delivered = true
+            lastLowSpaceSentAt = max(lastLowSpaceSentAt ?? now, now)
         case .lowSpace:
             lastLowSpaceSentAt = max(lastLowSpaceSentAt ?? now, now)
         case .cleanupOpportunity:
@@ -161,6 +187,11 @@ public struct CleanupNotificationState: Codable, Equatable, Sendable {
     }
 }
 
+private struct CriticalSpaceEpisode: Codable, Equatable, Sendable {
+    let id: UUID
+    var delivered: Bool
+}
+
 private struct WorkspaceBudgetObservation: Codable, Equatable, Sendable {
     let workspace: TestProductWorkspace
     let scanID: String
@@ -172,6 +203,8 @@ private struct WorkspaceBudgetObservation: Codable, Equatable, Sendable {
 /// Pure decision rules, with the clock and local calendar supplied by the caller.
 public enum CleanupNotificationPolicy {
     public static let bytesPerGiB: UInt64 = 1_073_741_824
+    /// Emergency capacity is one decimal GB; the configurable ordinary warning uses GiB.
+    public static let criticalSpaceBytes: UInt64 = 1_000_000_000
 
     public static func decisions(preferences: CleanupPreferences, state: CleanupNotificationState,
                                  freeBytes: UInt64?, scan: CleanupNotificationScan?, now: Date,
@@ -179,13 +212,16 @@ public enum CleanupNotificationPolicy {
         let preferences = preferences.normalized
         guard preferences.notificationsEnabled else { return [] }
         var result: [CleanupNotificationDecision] = []
-        if preferences.lowSpaceAlertsEnabled, let freeBytes,
-           StorageCheckPolicy.isLowSpace(freeBytes: freeBytes, thresholdGB: preferences.lowSpaceThresholdGB),
-           StorageCheckPolicy.notificationIsDue(now: now, lastSent: state.lastLowSpaceSentAt,
-                                               cooldownHours: preferences.notificationCooldownHours) {
-            result.append(CleanupNotificationDecision(id: "lowSpace", kind: .lowSpace, bytes: freeBytes,
-                thresholdBytes: UInt64(preferences.lowSpaceThresholdGB) * bytesPerGiB,
-                workspaceID: nil, workspaceName: nil, eventID: nil))
+        if preferences.lowSpaceAlertsEnabled, let freeBytes {
+            if freeBytes < criticalSpaceBytes {
+                if let emergency = state.criticalSpaceDecision(freeBytes: freeBytes) { result.append(emergency) }
+            } else if StorageCheckPolicy.isLowSpace(freeBytes: freeBytes, thresholdGB: preferences.lowSpaceThresholdGB),
+                      StorageCheckPolicy.notificationIsDue(now: now, lastSent: state.lastLowSpaceSentAt,
+                                                          cooldownHours: preferences.notificationCooldownHours) {
+                result.append(CleanupNotificationDecision(id: "lowSpace", kind: .lowSpace, bytes: freeBytes,
+                    thresholdBytes: UInt64(preferences.lowSpaceThresholdGB) * bytesPerGiB,
+                    workspaceID: nil, workspaceName: nil, eventID: nil))
+            }
         }
         // Low-space warnings deliberately bypass routine quiet hours, scan age,
         // and all unrelated alert cooldowns.

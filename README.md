@@ -8,6 +8,12 @@ engine remains the foundation; version 2 expands it to the rest of the Mac.
 For contributors: [Architecture and code ownership](ARCHITECTURE.md) explains
 where a feature belongs, which layer can perform cleanup, and how to verify a change.
 
+### What changed in 2.12.0
+
+With **Settings → Notifications → Low-space warnings** enabled and macOS notification permission granted, Mac Cleanup warns once when available space on your home volume falls below **1 GB (1,000,000,000 bytes)**. It samples capacity about every 30 seconds while running, including with its window closed. The critical warning is independent of the earlier configurable warning and does not wait for a scheduled scan.
+
+Click the banner or **Review Safe Items…**. With a recent scan the notification can name a rebuildable item and its measured size; otherwise it offers a read-only scan. The review suggests items on the affected volume only and rechecks the selection before a move. Cancel leaves them alone. If space has recovered, or no safe candidates can be verified, no cleanup is proposed. Moving items to Trash does not itself reclaim space; use **Staged in Trash** to review a separate permanent deletion if needed.
+
 ### What changed in 2.11.0
 
 **Applications → Uninstall…** now lists optional related files before anything moves. Each checkbox starts off. Choose a cache, preferences file, or Application Support folder by its exact path and size. The confirmation names how many related items will move with the app. Cancel discards the selection.
@@ -396,7 +402,7 @@ In **Settings → Notifications**:
 - Low-space warnings, cleanup suggestions, and project-budget alerts have
   separate switches. Existing enabled notifications stay enabled; new budget
   alerts are opt-in. Enabling the master switch still uses macOS authorization.
-- Low-space warnings and suggestions have independent persisted cooldowns.
+- Configurable early low-space warnings and suggestions have independent persisted cooldowns. The separate below-1-GB warning fires once per low-space episode and rearms only after a measured recovery to at least 1 GB.
   Low-space warnings do not require a scan and bypass routine quiet hours.
   Unknown free space never becomes a zero-space warning.
 - Suggestions require a fresh, complete, accepted scheduled scan and a

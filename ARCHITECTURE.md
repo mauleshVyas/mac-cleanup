@@ -20,6 +20,8 @@ offline resource of Core, not a separately installed tool.
 
 ## Keep presentation separate from permission to act
 
+A critical-capacity notification carries only a category/action, never cleanup paths or approval. `CleanupNotificationState` persists the below-1-GB episode; only actual capacity samples rearm it. `CriticalSpaceRoute` returns a click to the window through the launch handoff and reuses the same-volume `FreeSpacePlan` review. Use the isolated `critical-space-banner` fixture with the verifier’s `--critical-space --banner-action --closed-window` flags to exercise the system action without modifying real files.
+
 The window, menu bar and settings share one `CleanupModel`. Feature views own
 their transient UI state. They request operations through the model instead of
 running shell commands or changing files. The model's feature extensions expose

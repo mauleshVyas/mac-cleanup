@@ -13,8 +13,8 @@ import UserNotifications
 private actor CaptureAlerts: StorageNotificationDelivery {
     private(set) var receipts: [String: BudgetAlertRoute] = [:]
     func isAuthorized() async -> Bool { true }
-    func send(id: String, title: String, body: String, route: BudgetAlertRoute?) async throws {
-        if let route { receipts[id] = route }
+    func send(id: String, title: String, body: String, route: StorageAlertRoute?) async throws {
+        if case .budget(let route) = route { receipts[id] = route }
     }
 }
 

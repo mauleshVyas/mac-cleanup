@@ -75,7 +75,7 @@ private actor FakeNotifications: StorageNotificationDelivery {
     var sent: [String] = []
     func isAuthorized() async -> Bool { true }
     func setFailure(_ value: Bool) { fail = value }
-    func send(id: String, title: String, body: String, route: BudgetAlertRoute?) async throws {
+    func send(id: String, title: String, body: String, route: StorageAlertRoute?) async throws {
         if fail { throw FixtureError.expected }
         sent.append(id)
     }
@@ -237,7 +237,9 @@ struct CleanupModelTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let notifications = FakeNotifications()
-        let model = model(defaults: defaults, service: try FakeCleanup(), notifications: notifications)
+        let model = CleanupModel(defaults: defaults, service: try FakeCleanup(), notificationDelivery: notifications,
+                                 loadPersistedData: false, startMonitoring: false,
+                                 storage: MenuBarStorage(capacityReader: { (2_000_000_000, 100_000_000_000) }))
         model.preferences.notificationsEnabled = true
         model.previewNotifications()
         #expect(await notifications.sent.isEmpty)

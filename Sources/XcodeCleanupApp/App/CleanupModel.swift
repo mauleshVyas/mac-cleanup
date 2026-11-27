@@ -14,6 +14,8 @@ final class CleanupModel {
     var destination: CleanupDestination = .overview
     var budgetWorkspaceID: String?
     var pendingBudgetRoute: BudgetAlertRoute?
+    var pendingCriticalReview = false
+    var criticalReviewNotice: String?
     var pendingReadyRoute: ReadyReviewRoute?
     let readyWatches: ReadyReviewWatches
     let journal: CleanupSessionJournal
@@ -75,6 +77,7 @@ final class CleanupModel {
     var projectSearchText = ""
     var notificationState: CleanupNotificationState {
         didSet {
+            guard notificationState != oldValue else { return }
             if let data = try? JSONEncoder().encode(notificationState) {
                 defaults.set(data, forKey: Self.notificationStateKey)
             }
@@ -144,6 +147,7 @@ final class CleanupModel {
         }
         if !loadPersistedData { historyCanSave = false }
         reloadStagedHistory()
+        self.storage.onCapacitySample { [weak self] bytes in self?.notificationState.observeFreeSpace(bytes) }
         if startMonitoring { monitorTask = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(30), tolerance: .seconds(5)) }
@@ -213,11 +217,12 @@ final class CleanupModel {
     }
 
     func runScan(forQuickCleanup: Bool, scheduled: Bool = false, preserveSelection: Bool = false,
-                 recovering: RetryReviewContext? = nil, readyID: UUID? = nil, postCleanup: Bool = false) {
+                 recovering: RetryReviewContext? = nil, readyID: UUID? = nil, postCleanup: Bool = false,
+                 forCriticalReview: Bool = false) {
         // A receipt is historical, so a read-only refresh may run underneath it.
         // Never allow this exception for a scan that can navigate or open a review.
         let canScanUnderReceipt = postCleanup && pendingCleanupSelection != nil &&
-            !forQuickCleanup && !scheduled && recovering == nil && readyID == nil
+            !forQuickCleanup && !scheduled && recovering == nil && readyID == nil && !forCriticalReview
         guard !isWorking, !hasBlockingPrompt, presentedCleanupReport == nil || canScanUnderReceipt else { return }
         guard !savedPreferencesUnreadable else { statusMessage = AppStrings.preferencesPaused; return }
         guard preferences.invalidProjectPolicyIDs.isEmpty else {
@@ -287,6 +292,7 @@ final class CleanupModel {
                 selectedIDs = Set(candidates.lazy.filter { retainedSelection.contains($0) }.map(\.id))
                 statusMessage = AppStrings.scanComplete(candidates.count)
                 if forQuickCleanup { presentQuickReview() }
+                if forCriticalReview { finishCriticalSpaceReview() }
                 if let recovering { finishRecovery(recovering, session: session) }
                 if let readyID { finishReadyReview(readyID, session: session) }
                 if scheduled {
@@ -861,7 +867,7 @@ final class CleanupModel {
 
     private func notificationDecisions() -> [CleanupNotificationDecision] {
         CleanupNotificationPolicy.decisions(preferences: preferences, state: notificationState,
-            freeBytes: storage.freeBytes, scan: isDiscoveryCurrent ? notificationScan : nil,
+            freeBytes: storage.validFreeBytes, scan: isDiscoveryCurrent ? notificationScan : nil,
             now: .now, calendar: .current)
     }
 
@@ -869,7 +875,7 @@ final class CleanupModel {
         let decisions = notificationDecisions()
         notificationPreview = decisions.isEmpty ? AppStrings.noNotificationDue
             : AppStrings.previewOnly + "\n\n" + decisions.prefix(5).map {
-                AppStrings.notificationTitle($0.kind) + "\n" + AppStrings.notificationBody($0)
+                AppStrings.notificationTitle($0.kind) + "\n" + notificationBody($0)
             }.joined(separator: "\n\n")
     }
 
@@ -882,12 +888,17 @@ final class CleanupModel {
         for decision in notificationDecisions().prefix(3) {
             guard notificationDecisions().contains(decision) else { continue }
             do {
+                let route: StorageAlertRoute? = decision.kind == .criticalSpace ? .criticalSpace
+                    : BudgetAlertRoute(decision.workspaceID).map(StorageAlertRoute.budget)
                 try await notificationDelivery.send(id: "mac-cleanup." + decision.id,
-                    title: AppStrings.notificationTitle(decision.kind), body: AppStrings.notificationBody(decision),
-                    route: decision.kind == .workspaceBudget ? BudgetAlertRoute(decision.workspaceID) : nil)
+                    title: AppStrings.notificationTitle(decision.kind), body: notificationBody(decision), route: route)
                 notificationState.recordSuccessfulDelivery(decision, at: .now)
             } catch { settingsMessage = AppStrings.notificationFailed(error.localizedDescription) }
         }
+    }
+
+    private func notificationBody(_ decision: CleanupNotificationDecision) -> String {
+        decision.kind == .criticalSpace ? criticalBannerBody() : AppStrings.notificationBody(decision)
     }
 
     func chooseExcludedFolder() {

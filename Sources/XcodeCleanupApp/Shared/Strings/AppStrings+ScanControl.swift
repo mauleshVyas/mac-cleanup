@@ -78,6 +78,7 @@ extension AppStrings {
     static func gibibytes(_ value: Int) -> String { "\(value) GiB" }
     static func notificationTitle(_ kind: CleanupNotificationKind) -> String {
         switch kind {
+        case .criticalSpace: criticalSpaceTitle
         case .lowSpace: lowSpaceTitle
         case .cleanupOpportunity: cleanupSuggestionTitle
         case .workspaceBudget: budgetAlertTitle
@@ -85,6 +86,7 @@ extension AppStrings {
     }
     static func notificationBody(_ decision: CleanupNotificationDecision) -> String {
         switch decision.kind {
+        case .criticalSpace: criticalScanPrompt
         case .lowSpace: lowSpaceMessage(menuFreeSpace(StorageFormat.bytes(decision.bytes)))
         case .cleanupOpportunity: cleanupSuggestionMessage(StorageFormat.bytes(decision.bytes))
         case .workspaceBudget:

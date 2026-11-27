@@ -21,18 +21,25 @@ enum CleanupReportPreview {
         let budget = mode == "budget-alert" || mode == "workspace-growth"
         let watchBanner = mode == "ready-watch-banner" && Bundle.main.bundleIdentifier == "com.codex.mac-cleanup.budget-fixture"
         let cleanupRefresh = mode == "cleanup-refresh"
-        let service = try PreviewOperations(selection: ["selection", "retry-review", "ready-watch", "planner"].contains(mode) || watchBanner || cleanupRefresh,
-                                            budget: budget, systemData: mode == "system-data", cleanupRefresh: cleanupRefresh,
+        let critical = ["critical-space", "critical-space-banner"].contains(mode)
+        let criticalBanner = mode == "critical-space-banner" && Bundle.main.bundleIdentifier == "com.codex.mac-cleanup.budget-fixture"
+        let service = try PreviewOperations(selection: ["selection", "retry-review", "ready-watch", "planner"].contains(mode) || watchBanner || cleanupRefresh || critical,
+                                            budget: budget, systemData: mode == "system-data", cleanupRefresh: cleanupRefresh || critical,
                                             uninstall: mode == "uninstall")
-        let model = CleanupModel(defaults: defaults, service: service, notificationDelivery: PreviewNotifications(watchBanner: watchBanner),
+        let model = CleanupModel(defaults: defaults, service: service, notificationDelivery: PreviewNotifications(watchBanner: watchBanner, criticalBanner: criticalBanner),
                                  uninstaller: service, loadPersistedData: false, startMonitoring: false,
                                  storage: MenuBarStorage(capacityReader: {
-                                     mode == "growth" ? (nil, nil) : (UInt64(mode == "planner" ? 14 : 20) * 1_073_741_824, 100 * 1_073_741_824)
+                                     if critical { return (999_500_000, 100_000_000_000) }
+                                     return mode == "growth" ? (nil, nil) : (UInt64(mode == "planner" ? 14 : 20) * 1_073_741_824, 100 * 1_073_741_824)
                                  }), plannerVolumeDevice: 1, inspectStaged: { item in
                                      guard mode == "staged-presence" else { return .present }
                                      return item.candidateID == "gone" ? .missing : (item.candidateID == "unknown" ? .unverified : .present)
                                  })
-        if mode == "uninstall" {
+        if critical {
+            model.preferences.notificationsEnabled = true
+            model.scan()
+            return model
+        } else if mode == "uninstall" {
             model.destination = .applications
             model.scan()
             return model
@@ -310,8 +317,9 @@ private actor PreviewOperations: CleanupOperations, ApplicationUninstalling {
 }
 private struct PreviewNotifications: StorageNotificationDelivery {
     var watchBanner = false
+    var criticalBanner = false
     func isAuthorized() async -> Bool {
-        guard watchBanner else { return false }
+        guard watchBanner || criticalBanner else { return false }
         return await SystemStorageNotificationDelivery().isAuthorized()
     }
     func sendReadyReview(_ id: UUID) async throws {
@@ -322,6 +330,10 @@ private struct PreviewNotifications: StorageNotificationDelivery {
         ReadyReviewRoute(id: id).attach(to: content)
         try await UNUserNotificationCenter.current().add(.init(identifier: "fixture-ready-review", content: content, trigger: nil))
     }
-    func send(id: String, title: String, body: String, route: BudgetAlertRoute?) async throws { throw PreviewError.disabled }
+    func send(id: String, title: String, body: String, route: StorageAlertRoute?) async throws {
+        guard criticalBanner, case .criticalSpace = route,
+              Bundle.main.bundleIdentifier == "com.codex.mac-cleanup.budget-fixture" else { throw PreviewError.disabled }
+        try await SystemStorageNotificationDelivery().send(id: "fixture-critical-space", title: title, body: body, route: route)
+    }
 }
 #endif

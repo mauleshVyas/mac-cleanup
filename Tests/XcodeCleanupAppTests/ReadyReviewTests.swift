@@ -10,7 +10,7 @@ private actor WatchDelivery: StorageNotificationDelivery {
     func permit() { authorized = true }
     func isAuthorized() async -> Bool { authorized }
     func sendReadyReview(_ id: UUID) async throws { sent.append(id) }
-    func send(id: String, title: String, body: String, route: BudgetAlertRoute?) async throws {}
+    func send(id: String, title: String, body: String, route: StorageAlertRoute?) async throws {}
 }
 
 @MainActor struct ReadyReviewTests {

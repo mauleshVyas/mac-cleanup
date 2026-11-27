@@ -6,23 +6,28 @@ import XcodeCleanupCore
 @MainActor
 private final class CleanupAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     let budgetAlerts = BudgetAlertHandoff()
+    let criticalAlerts = AlertHandoff<CriticalSpaceRoute>()
     let readyAlerts = AlertHandoff<ReadyReviewRoute>()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        center.setNotificationCategories([BudgetAlertRoute.notificationCategory, ReadyReviewRoute.notificationCategory])
+        center.setNotificationCategories([BudgetAlertRoute.notificationCategory, ReadyReviewRoute.notificationCategory, CriticalSpaceRoute.notificationCategory])
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         // A budget crossing may be reported by a manual scan while the app is frontmost.
-        [BudgetAlertRoute.category, ReadyReviewRoute.category].contains(notification.request.content.categoryIdentifier) ? [.banner, .list] : []
+        [BudgetAlertRoute.category, ReadyReviewRoute.category, CriticalSpaceRoute.category].contains(notification.request.content.categoryIdentifier) ? [.banner, .list] : []
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse) async {
+        if let route = CriticalSpaceRoute(content: response.notification.request.content, action: response.actionIdentifier) {
+            await criticalAlerts.receive(route)
+            return
+        }
         if let route = ReadyReviewRoute(content: response.notification.request.content, action: response.actionIdentifier) {
             await readyAlerts.receive(route)
             return
@@ -34,6 +39,12 @@ private final class CleanupAppDelegate: NSObject, NSApplicationDelegate, UNUserN
 
     #if DEBUG
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if ProcessInfo.processInfo.environment["MAC_CLEANUP_QA_RESULT"] == "critical-space",
+           Bundle.main.bundleIdentifier == "com.codex.mac-cleanup.budget-fixture" {
+            let content = UNMutableNotificationContent()
+            StorageAlertRoute.criticalSpace.attach(to: content)
+            if let route = CriticalSpaceRoute(content: content, action: CriticalSpaceRoute.action) { criticalAlerts.receive(route) }
+        }
         // Exercise the cold-launch scene handoff without requesting permission or sending a real alert.
         if ProcessInfo.processInfo.environment["MAC_CLEANUP_QA_RESULT"] == "budget-alert" {
             if ProcessInfo.processInfo.environment["MAC_CLEANUP_QA_BANNER"] == "1" {
@@ -91,7 +102,12 @@ struct XcodeCleanupApp: App {
     }()
     private let windowID = "mac-cleanup"
 
-    private func connectBudgetAlerts() {
+    private func connectAlerts() {
+        appDelegate.criticalAlerts.connect { [model, openWindow, windowID] _ in
+            model.openCriticalSpaceAlert()
+            openWindow(id: windowID)
+            NSApp.activate()
+        }
         appDelegate.readyAlerts.connect { [model, openWindow, windowID] route in
             model.openReadyReview(route)
             openWindow(id: windowID)
@@ -107,7 +123,7 @@ struct XcodeCleanupApp: App {
     var body: some Scene {
         Window(AppStrings.appName, id: windowID) {
             ContentView(model: model)
-                .onAppear(perform: connectBudgetAlerts)
+                .onAppear(perform: connectAlerts)
         }
         .defaultSize(width: 1_240, height: 820)
         .commands {
@@ -152,7 +168,7 @@ struct XcodeCleanupApp: App {
             .accessibilityLabel(AppStrings.menuDiskAccessibility(
                 model.storage.freeSpaceText ?? AppStrings.menuStorageUnavailable
             ))
-            .onAppear(perform: connectBudgetAlerts)
+            .onAppear(perform: connectAlerts)
         }
         .menuBarExtraStyle(.window)
 

@@ -12,6 +12,7 @@ final class MenuBarStorage {
     private(set) var totalBytes: UInt64?
     private(set) var updatedAt: Date?
     private let capacityReader: (() -> (UInt64?, UInt64?))?
+    @ObservationIgnored private var capacityObserver: ((UInt64?) -> Void)?
 
     init(capacityReader: (() -> (UInt64?, UInt64?))? = nil) {
         self.capacityReader = capacityReader
@@ -22,14 +23,20 @@ final class MenuBarStorage {
         freeBytes.map { AppStrings.menuFreeSpace(StorageFormat.bytes($0)) }
     }
 
+    var validFreeBytes: UInt64? {
+        guard let freeBytes, totalBytes.map({ $0 > 0 && freeBytes <= $0 }) ?? true else { return nil }
+        return freeBytes
+    }
+
+    func onCapacitySample(_ observer: @escaping (UInt64?) -> Void) {
+        capacityObserver = observer
+        observer(validFreeBytes)
+    }
+
     func refresh() {
-        if let capacityReader {
-            (freeBytes, totalBytes) = capacityReader()
-            updatedAt = freeBytes == nil ? nil : .now
-            return
-        }
-        (freeBytes, totalBytes) = VolumeCapacity.read()
+        (freeBytes, totalBytes) = capacityReader?() ?? VolumeCapacity.read()
         updatedAt = freeBytes == nil ? nil : .now
+        capacityObserver?(validFreeBytes)
     }
 }
 

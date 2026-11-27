@@ -49,20 +49,21 @@ func fixtureRoot() throws -> AXUIElement {
 
 /// Real delivery smoke test. Start this before launching the authorized banner fixture.
 /// Never act on another app's notification, a permission prompt, or a generic button.
-func openFixtureBanner(namedAction: Bool, watch: Bool) throws {
+func openFixtureBanner(namedAction: Bool, watch: Bool, critical: Bool) throws {
     guard let center = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first
     else { throw CheckFailure("Notification Center is unavailable") }
     let ax = AXUIElementCreateApplication(center.processIdentifier)
     let deadline = Date().addingTimeInterval(30)
     repeat {
         let windows = attr(ax, kAXWindowsAttribute) as? [AXUIElement] ?? []
-        let body = watch ? "Mac Cleanup Fixture: the synthetic watched item can be reviewed. No real files are used."
+        let body = critical ? "Safe to rebuild: Example completed build cache"
+                         : watch ? "Mac Cleanup Fixture: the synthetic watched item can be reviewed. No real files are used."
                          : "Demo:QA exceeded its test budget. Open to review the fixture bundles. No real files are used."
         for e in flatten(windows) where string(e, kAXRoleAttribute) == "AXGroup" && label(e).contains(body) {
             var raw: CFArray?
             AXUIElementCopyActionNames(e, &raw)
             let names = raw as? [String] ?? []
-            let title = watch ? "Review Item" : "Review Test Bundles…"
+            let title = critical ? "Review Safe Items…" : watch ? "Review Item" : "Review Test Bundles…"
             guard let review = names.first(where: { $0 == title || $0.hasPrefix("Name:" + title + "\n") }),
                   names.contains(kAXPressAction) else { continue }
             if CommandLine.arguments.contains("--closed-window") {
@@ -90,7 +91,8 @@ func run() throws {
     try expect(AXIsProcessTrusted(), "Accessibility access is unavailable")
     if CommandLine.arguments.contains("--banner") || CommandLine.arguments.contains("--banner-action") {
         try openFixtureBanner(namedAction: CommandLine.arguments.contains("--banner-action"),
-                              watch: CommandLine.arguments.contains("--ready-watch-banner"))
+                              watch: CommandLine.arguments.contains("--ready-watch-banner"),
+                              critical: CommandLine.arguments.contains("--critical-space"))
     }
     let root = try fixtureRoot()
     func windows() -> [AXUIElement] { flatten(attr(root, kAXWindowsAttribute) as? [AXUIElement] ?? []) }
@@ -112,6 +114,25 @@ func run() throws {
         return
     }
     let trashReceipt = CommandLine.arguments.contains("--receipt-trash")
+    if CommandLine.arguments.contains("--critical-space") {
+        let sheet = flatten([try get("AXSheet", "")])
+        let content = sheet.map(label).joined(separator: "\n")
+        try expect(content.contains("/private/tmp/mac-cleanup-refresh-preview/cache") && content.contains("Example completed build cache")
+                   && !content.contains("/private/tmp/mac-cleanup-refresh-preview/other") && !content.contains("/private/tmp/mac-cleanup-refresh-preview/protected")
+                   && content.contains("Moving them to Trash does not free the space yet"), "Unexpected critical-space review or disclosure")
+        guard let move = sheet.first(where: { string($0, kAXRoleAttribute) == "AXButton" && label($0).contains("Move Selected to Trash") }),
+              (attr(move, kAXEnabledAttribute) as? NSNumber)?.boolValue == true else { throw CheckFailure("No enabled, reviewed Trash action") }
+        if CommandLine.arguments.contains("--confirm-fixture") {
+            try press(move) // Reached only for the exact fixture identity and synthetic path above.
+            _ = try get("AXStaticText", "Moved to Trash: 1")
+            try press(get("AXButton", "Done"))
+        } else {
+            try press(get("AXButton", "Cancel"))
+        }
+        _ = try until({ find("AXSheet", "") == nil ? root : nil }, "Critical-space flow failed to dismiss")
+        print("PASS: below-1-GB route opened the exact safe review; explicit fixture confirmation or Cancel respected")
+        return
+    }
     let withLeftovers = CommandLine.arguments.contains("--uninstall-leftovers")
     if CommandLine.arguments.contains("--uninstall") || withLeftovers {
         let name = "Example Notebook", path = "/fixture/Applications/Example Notebook.app"

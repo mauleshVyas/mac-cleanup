@@ -29,9 +29,20 @@ extension CleanupOperations {
     func restoreBatch(_ items: [StagedTrashItem]) async throws -> BatchRestoreResult { throw CocoaError(.featureUnsupported) }
 }
 
+enum StorageAlertRoute: Sendable {
+    case budget(BudgetAlertRoute), criticalSpace
+
+    func attach(to content: UNMutableNotificationContent) {
+        switch self {
+        case .budget(let route): route.attach(to: content)
+        case .criticalSpace: content.categoryIdentifier = CriticalSpaceRoute.category
+        }
+    }
+}
+
 protocol StorageNotificationDelivery: Sendable {
     func isAuthorized() async -> Bool
-    func send(id: String, title: String, body: String, route: BudgetAlertRoute?) async throws
+    func send(id: String, title: String, body: String, route: StorageAlertRoute?) async throws
     func sendReadyReview(_ id: UUID) async throws
 }
 
@@ -50,7 +61,7 @@ struct SystemStorageNotificationDelivery: StorageNotificationDelivery {
     func isAuthorized() async -> Bool {
         await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized
     }
-    func send(id: String, title: String, body: String, route: BudgetAlertRoute?) async throws {
+    func send(id: String, title: String, body: String, route: StorageAlertRoute?) async throws {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body

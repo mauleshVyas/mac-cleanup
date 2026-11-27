@@ -162,7 +162,7 @@ final class MenuPopoverTests: XCTestCase {
 
     private struct NoNotifications: StorageNotificationDelivery {
         func isAuthorized() async -> Bool { false }
-        func send(id: String, title: String, body: String, route: BudgetAlertRoute?) async throws {
+        func send(id: String, title: String, body: String, route: StorageAlertRoute?) async throws {
             XCTFail("Unexpected notification")
         }
     }

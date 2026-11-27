@@ -139,26 +139,102 @@ struct NotificationPolicyTests {
         value.quietHoursEnabled = true
         let quiet = day.addingTimeInterval(23 * 3600)
         let state = CleanupNotificationState(lastCleanupSentAt: quiet)
-        #expect(decisions(state, preferences: value, freeBytes: 0, at: quiet).map(\.kind) == [.lowSpace])
+        #expect(decisions(state, preferences: value, freeBytes: 2_000_000_000, at: quiet).map(\.kind) == [.lowSpace])
         let lowSpaceState = CleanupNotificationState(lastLowSpaceSentAt: now)
-        #expect(decisions(lowSpaceState, freeBytes: 0, scan: scan()).map(\.kind) == [.cleanupOpportunity])
+        #expect(decisions(lowSpaceState, freeBytes: 2_000_000_000, scan: scan()).map(\.kind) == [.cleanupOpportunity])
+    }
+
+    @Test(arguments: [(nil, []), (0, [.criticalSpace]),
+                      (999_999_999, [.criticalSpace]), (1_000_000_000, [.lowSpace]),
+                      (1_000_000_001, [.lowSpace])] as [(UInt64?, [CleanupNotificationKind])])
+    func criticalThresholdIsStrictlyBelowOneDecimalGB(bytes: UInt64?, expected: [CleanupNotificationKind]) {
+        var state = CleanupNotificationState()
+        state.observeFreeSpace(bytes)
+        #expect(decisions(state, freeBytes: bytes).map(\.kind) == expected)
+    }
+
+    @Test func criticalAlertEscalatesDuringLowSpaceCooldownAndQuietHoursWithoutAScheduledScan() throws {
+        let quiet = day.addingTimeInterval(23 * 3600)
+        var value = preferences
+        value.scheduledChecksEnabled = false
+        value.quietHoursEnabled = true
+        var state = CleanupNotificationState(lastLowSpaceSentAt: quiet, lastCleanupSentAt: quiet)
+        state.observeFreeSpace(950_000_000)
+        let proposed = decisions(state, preferences: value, freeBytes: 950_000_000, at: quiet)
+        #expect(proposed.map(\.kind) == [.criticalSpace])
+        let critical = try #require(proposed.first)
+        #expect(critical.bytes == 950_000_000)
+        #expect(critical.thresholdBytes == 1_000_000_000)
+        // Preview or a failed delivery does not consume the episode.
+        state.observeFreeSpace(950_000_000)
+        #expect(decisions(state, preferences: value, freeBytes: 950_000_000, at: quiet) == proposed)
+    }
+
+    @Test func deliveredCriticalEpisodePersistsUntilMeasuredRecovery() throws {
+        let legacy = Data(#"{"lastLowSpaceSentAt":-978307200,"lastCleanupScanID":"legacy-scan"}"#.utf8)
+        var state = try JSONDecoder().decode(CleanupNotificationState.self, from: legacy)
+        #expect(state.lastLowSpaceSentAt == Date(timeIntervalSince1970: 0))
+        #expect(state.lastCleanupScanID == "legacy-scan")
+        state.observeFreeSpace(0)
+        let critical = try #require(decisions(state, freeBytes: 0).first)
+        state.recordSuccessfulDelivery(critical, at: now)
+        #expect(decisions(state, freeBytes: 0, scan: scan()).map(\.kind) == [.cleanupOpportunity])
+        state = try JSONDecoder().decode(CleanupNotificationState.self, from: JSONEncoder().encode(state))
+        let afterCooldown = now.addingTimeInterval(7 * 24 * 3600)
+        state.observeFreeSpace(nil)
+        #expect(decisions(state, freeBytes: nil, at: afterCooldown).isEmpty)
+        state.observeFreeSpace(100)
+        #expect(decisions(state, freeBytes: 100, at: afterCooldown).isEmpty)
+        state.observeFreeSpace(1_000_000_000)
+        #expect(decisions(state, freeBytes: 1_000_000_000, at: afterCooldown).map(\.kind) == [.lowSpace])
+        state.observeFreeSpace(0)
+        let next = try #require(decisions(state, freeBytes: 0, at: afterCooldown).first)
+        #expect(next.kind == .criticalSpace)
+        #expect(next.id != critical.id)
+    }
+
+    @Test func immediateRecoverySuppressesOrdinaryWarningButNextCriticalEpisodeStillAlerts() throws {
+        var state = CleanupNotificationState()
+        state.observeFreeSpace(0)
+        let first = try #require(decisions(state, freeBytes: 0).first)
+        state.recordSuccessfulDelivery(first, at: now)
+        state.observeFreeSpace(1_000_000_000)
+        #expect(decisions(state, freeBytes: 1_000_000_000).isEmpty)
+        state.observeFreeSpace(10)
+        #expect(decisions(state, freeBytes: 10).map(\.kind) == [.criticalSpace])
+    }
+
+    @Test func staleSuccessfulCriticalDeliveryCannotConsumeNewEpisode() throws {
+        var state = CleanupNotificationState()
+        state.observeFreeSpace(0)
+        let old = try #require(decisions(state, freeBytes: 0).first)
+        state.observeFreeSpace(.max)
+        state.recordSuccessfulDelivery(old, at: now)
+        #expect(state.lastLowSpaceSentAt == nil)
+        state.observeFreeSpace(0)
+        state.recordSuccessfulDelivery(old, at: now)
+        let next = try #require(decisions(state, freeBytes: 0).first)
+        #expect(next.kind == .criticalSpace)
+        #expect(next.id != old.id)
+        #expect(state.lastLowSpaceSentAt == nil)
     }
 
     @Test func successfulDeliveryAloneConsumesIndependentCooldownAndScan() throws {
         var state = CleanupNotificationState()
-        let proposed = decisions(state, freeBytes: 0, scan: scan())
+        let ordinaryLow: UInt64 = 2_000_000_000
+        let proposed = decisions(state, freeBytes: ordinaryLow, scan: scan())
         let lowSpace = try #require(proposed.first { $0.kind == .lowSpace })
         let cleanup = try #require(proposed.first { $0.kind == .cleanupOpportunity })
         // A failed delivery does not invoke recordSuccessfulDelivery.
-        #expect(decisions(state, freeBytes: 0, scan: scan()) == proposed)
+        #expect(decisions(state, freeBytes: ordinaryLow, scan: scan()) == proposed)
         #expect(state.lastLowSpaceSentAt == nil)
         #expect(state.lastCleanupSentAt == nil)
         state.recordSuccessfulDelivery(lowSpace, at: now)
-        #expect(decisions(state, freeBytes: 0, scan: scan()).map(\.kind) == [.cleanupOpportunity])
+        #expect(decisions(state, freeBytes: ordinaryLow, scan: scan()).map(\.kind) == [.cleanupOpportunity])
         state.recordSuccessfulDelivery(cleanup, at: now)
-        #expect(decisions(state, freeBytes: 0, scan: scan()).isEmpty)
+        #expect(decisions(state, freeBytes: ordinaryLow, scan: scan()).isEmpty)
         let later = now.addingTimeInterval(6 * 3600)
-        #expect(decisions(state, freeBytes: 0, scan: scan(id: "third", at: later), at: later).count == 2)
+        #expect(decisions(state, freeBytes: ordinaryLow, scan: scan(id: "third", at: later), at: later).count == 2)
         #expect(decisions(state, scan: scan(at: later), at: later).isEmpty)
     }
 
@@ -173,18 +249,20 @@ struct NotificationPolicyTests {
         #expect(decisions(crossingState(), scan: scan(at: now.addingTimeInterval(-age))).isEmpty)
     }
 
-    @Test func masterAndPerTypeOptInsAreIndependent() {
-        let state = crossingState()
+    @Test(arguments: [UInt64(0), 2_000_000_000])
+    func masterAndPerTypeOptInsAreIndependent(freeBytes: UInt64) {
+        var state = crossingState()
+        state.observeFreeSpace(freeBytes)
         var value = preferences
         value.notificationsEnabled = false
-        #expect(decisions(state, preferences: value, freeBytes: 0, scan: scan()).isEmpty)
+        #expect(decisions(state, preferences: value, freeBytes: freeBytes, scan: scan()).isEmpty)
         value.notificationsEnabled = true
         value.lowSpaceAlertsEnabled = false
         value.cleanupAlertsEnabled = false
         value.budgetAlertsEnabled = false
-        #expect(decisions(state, preferences: value, freeBytes: 0, scan: scan()).isEmpty)
+        #expect(decisions(state, preferences: value, freeBytes: freeBytes, scan: scan()).isEmpty)
         value.budgetAlertsEnabled = true
-        #expect(decisions(state, preferences: value, freeBytes: 0, scan: scan()).map(\.kind) == [.workspaceBudget])
+        #expect(decisions(state, preferences: value, freeBytes: freeBytes, scan: scan()).map(\.kind) == [.workspaceBudget])
         value.budgetAlertsEnabled = false
         value.cleanupAlertsEnabled = true
         value.scheduledChecksEnabled = false

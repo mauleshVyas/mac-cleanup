@@ -33,6 +33,7 @@ struct NotificationSettingsView: View {
                     get: { model.preferences.notificationsEnabled }, set: model.setNotificationsEnabled))
                     .disabled(model.isUpdatingSystemSettings)
                 Toggle(AppStrings.lowSpaceAlerts, isOn: $model.preferences.lowSpaceAlertsEnabled)
+                Text(AppStrings.criticalAlertSettings).font(.caption).foregroundStyle(.secondary)
                 Toggle(AppStrings.cleanupAlerts, isOn: $model.preferences.cleanupAlertsEnabled)
                 Toggle(AppStrings.budgetAlerts, isOn: $model.preferences.budgetAlertsEnabled)
                 Text(AppStrings.routineAlertsDetail).font(.caption).foregroundStyle(.secondary)

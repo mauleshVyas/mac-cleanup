@@ -40,6 +40,13 @@ struct ContentView: View {
                             .padding()
                         }
                         ScanControlView(model: model)
+                        if model.destination == .overview, let notice = model.criticalReviewNotice {
+                            HStack {
+                                Label(notice, systemImage: "internaldrive")
+                                Spacer()
+                                Button(AppStrings.okay) { model.criticalReviewNotice = nil }
+                            }.font(.callout).padding(.horizontal).padding(.vertical, 6)
+                        }
                         if model.destination == .applications, let receipt = model.uninstallReceipt {
                             ApplicationUninstallReceiptView(receipt: receipt)
                         }
@@ -88,6 +95,7 @@ struct ContentView: View {
         }
         .onChange(of: model.isWorking || model.isPresentingPrompt, initial: true) {
             model.resumeCleanupRefresh()
+            model.resumeCriticalSpaceAlert()
             model.resumeReadyReview()
             model.resumeBudgetAlert()
         }

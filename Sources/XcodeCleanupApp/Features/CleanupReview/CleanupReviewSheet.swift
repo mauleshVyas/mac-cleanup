@@ -27,6 +27,9 @@ struct CleanupReviewSheet: View {
                 if case .recovered(let previous) = review.scope {
                     Text(AppStrings.recoveredSelection(review.candidates.count, previous)).font(.subheadline)
                 }
+                if review.scope == .spaceGoal(CleanupNotificationPolicy.criticalSpaceBytes) {
+                    Text(AppStrings.criticalReviewDetail).font(.subheadline)
+                }
                 Text(review.requestsPermanentReview ? AppStrings.permanentStepDetail : (review.isRecommendedOnly ? AppStrings.quickReviewMessage : AppStrings.reviewOnlyMessage))
                     .foregroundStyle(.secondary)
                 if !review.trashCandidates.isEmpty {

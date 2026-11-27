@@ -25,7 +25,7 @@ enum BudgetReviewFixture {
                 return
             }
             try await SystemStorageNotificationDelivery().send(id: "fixture-budget-action",
-                title: AppStrings.budgetAlertTitle, body: AppStrings.qaBudgetAlert, route: BudgetAlertRoute(id))
+                title: AppStrings.budgetAlertTitle, body: AppStrings.qaBudgetAlert, route: BudgetAlertRoute(id).map(StorageAlertRoute.budget))
         } catch { NSLog("%@", AppStrings.notificationFailed(error.localizedDescription)) }
     }
     static func data(measured: Int = maximum * 2) throws -> Data {
