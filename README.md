@@ -9,7 +9,7 @@ engine remains the foundation; version 2 expands it to the rest of the Mac.
 
 ## Install the developer prerelease
 
-[Download Mac Cleanup 2.13.1 for macOS](https://github.com/mauleshVyas/mac-cleanup/releases/download/v2.13.1-beta.1/Mac-Cleanup-2.13.1-universal.dmg) · [Release notes and checksum](https://github.com/mauleshVyas/mac-cleanup/releases/tag/v2.13.1-beta.1)
+[Download Mac Cleanup 2.14.0 for macOS](https://github.com/mauleshVyas/mac-cleanup/releases/download/v2.14.0-beta.1/Mac-Cleanup-2.14.0-universal.dmg) · [Release notes and checksum](https://github.com/mauleshVyas/mac-cleanup/releases/tag/v2.14.0-beta.1)
 
 Requires macOS 14 or later on Apple silicon or Intel. Open the DMG and drag **Mac Cleanup** into **Applications**. This tester build is **ad-hoc signed, not Apple-notarized**. macOS may decline to open it. You can [build from source](#build) instead; you do not need to disable Gatekeeper.
 
