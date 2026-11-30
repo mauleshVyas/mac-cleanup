@@ -241,3 +241,10 @@ The local universal ZIP is `dist/share.wcfKGw/Mac-Cleanup-2.9.0-universal.zip`. 
 - [x] Matched the archived app to the installed 2.13.1 (27) release. The release preflight found no valid Developer ID Application identity; no notarization or upload was attempted.
 - [x] Packaged `dist/share.1EY0og/Mac-Cleanup-2.13.1-universal.dmg` with only Mac Cleanup.app and the Applications shortcut.
 - [x] Verified the image checksum, mounted it read-only, checked the shortcut target and compared the entire app to the source. Verified the ad-hoc signature for both architectures (macOS 14+), then ejected the image. Size: 5,432,765 bytes. SHA-256: `6bae0f47addf89dfa6f61bee9f80f0ad888936cdcf998b9edbbea62fa1f8ad8b`. This local verification does not establish Gatekeeper acceptance on another Mac.
+
+### Open the project to testers and contributors
+
+- [x] Inspected reachable Git history and the release image. No recognizable credentials or exported user data were found. Existing commit metadata is retained unless the owner requests a different publication strategy.
+- [x] Added entry points for installation and contributions; packaged and verified the upstream MIT notice with the universal app.
+- [ ] Verify the developer prerelease image, publish it on GitHub, and confirm public access to source and release.
+- [x] Documented a scan/review/cancel smoke test, privacy-conscious bug reports, fixture testing and the fork/PR workflow; 210 Swift and 107 Python tests passed.

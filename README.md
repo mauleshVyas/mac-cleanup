@@ -5,8 +5,17 @@ app. It combines a guided safe-clean flow with deep developer cleanup and
 size-first storage discovery. The existing Xcode/MobileBuildMCP/Codex safety
 engine remains the foundation; version 2 expands it to the rest of the Mac.
 
-For contributors: [Architecture and code ownership](ARCHITECTURE.md) explains
-where a feature belongs, which layer can perform cleanup, and how to verify a change.
+## Install the developer prerelease
+
+[Download Mac Cleanup 2.13.1 for macOS](https://github.com/mauleshVyas/mac-cleanup/releases/download/v2.13.1-beta.1/Mac-Cleanup-2.13.1-universal.dmg) · [Release notes and checksum](https://github.com/mauleshVyas/mac-cleanup/releases/tag/v2.13.1-beta.1)
+
+Requires macOS 14 or later on Apple silicon or Intel. Open the DMG and drag **Mac Cleanup** into **Applications**. This tester build is **ad-hoc signed, not Apple-notarized**. macOS may decline to open it. You can [build from source](#build) instead; you do not need to disable Gatekeeper.
+
+The scanner needs Python 3 (available with the Xcode Command Line Tools). For a first test, run **Scan Now**, open **Quick Cleanup**, try the checkboxes, then **Cancel**. Nothing should move or be deleted.
+
+## Contribute
+
+[Report a bug or suggest a feature](https://github.com/mauleshVyas/mac-cleanup/issues), or fork the repository and open a pull request against `main`. Start with the [contributor guide](CONTRIBUTING.md) and [architecture map](ARCHITECTURE.md). The Xcode scanner is adapted from [Antoine van der Lee’s Xcode Disk Cleanup Agent Skill](https://github.com/AvdLee/Xcode-Disk-Cleanup-Agent-Skill); its [MIT notice](Support/ThirdPartyNotices.txt) is included in packaged builds.
 
 ### What changed in 2.13.1
 

@@ -45,6 +45,10 @@ CONTENTS_DIR="${APP_DIR}/Contents"
 mkdir -p "${CONTENTS_DIR}/MacOS" "${CONTENTS_DIR}/Resources"
 cp "${RELEASE_DIR}/XcodeCleanupApp" "${CONTENTS_DIR}/MacOS/XcodeCleanupApp"
 cp "${PROJECT_DIR}/Support/Info.plist" "${CONTENTS_DIR}/Info.plist"
+cp "${PROJECT_DIR}/Support/ThirdPartyNotices.txt" "${CONTENTS_DIR}/Resources/ThirdPartyNotices.txt"
+if [[ -f "${PROJECT_DIR}/LICENSE" ]]; then
+    cp "${PROJECT_DIR}/LICENSE" "${CONTENTS_DIR}/Resources/LICENSE"
+fi
 
 mkdir -p "${ICONSET_DIR}"
 sips -z 16 16 "${ICON_SOURCE}" --out "${ICONSET_DIR}/icon_16x16.png" >/dev/null
