@@ -36,7 +36,7 @@ extension CleanupModel {
     }
 
     func openCriticalSpaceAlert() {
-        if presentedReview?.scope == .spaceGoal(CleanupNotificationPolicy.criticalSpaceBytes) { return }
+        if presentedReview?.scope == .criticalSpace { return }
         pendingCriticalReview = true
         resumeCriticalSpaceAlert()
     }
@@ -72,7 +72,7 @@ extension CleanupModel {
         guard needsCriticalReview, let auditSession, isDiscoveryCurrent else { return }
         let target = CleanupNotificationPolicy.criticalSpaceBytes
         let suggested = freeSpacePlan(target: target).suggested
-        guard let review = CleanupReview(auditURL: auditSession.auditURL, candidates: suggested, scope: .spaceGoal(target)) else {
+        guard let review = CleanupReview(auditURL: auditSession.auditURL, candidates: suggested, scope: .criticalSpace) else {
             criticalReviewNotice = AppStrings.criticalNoItems
             return
         }

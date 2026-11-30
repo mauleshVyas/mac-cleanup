@@ -446,6 +446,8 @@ final class CleanupModel {
             return Set(targets.map(\.id)) == selectedIDs ? targets : []
         case .row: return candidates.filter { $0.id == review.candidates.first?.id }
         case .spaceGoal(let target): return freeSpacePlan(target: target).suggested
+        case .criticalSpace:
+            return canReuseRecentAudit() ? freeSpacePlan(target: CleanupNotificationPolicy.criticalSpaceBytes).suggested : []
         case .recovered:
             let byID = Dictionary(grouping: candidates, by: \.id)
             return review.candidates.compactMap { row in
@@ -463,13 +465,29 @@ final class CleanupModel {
     }
 
     func applyReviewedSelection(_ review: CleanupReview, allowIrreversible: Bool) -> Bool {
+        guard review.scope != .criticalSpace else { return false }
         if case .spaceGoal = review.scope, presentedReview?.id == review.id { storage.refresh() }
-        guard !isWorking, stagedHistoryError == nil, isDiscoveryCurrent, presentedReview?.id == review.id, let auditSession,
-              let ids = review.approvedIDs(
-                auditURL: auditSession.auditURL,
-                candidates: reviewCandidates(review),
-                allowIrreversible: allowIrreversible
-              ), canReadReceiptsBeforeMutation() else { return false }
+        return startReviewedCleanup(review, allowIrreversible: allowIrreversible)
+    }
+
+    func applyCriticalSelection(_ review: CleanupReview, checkedIDs: Set<String>, permanently: Bool) -> Bool {
+        guard let shown = presentedReview, shown.id == review.id, shown.scope == .criticalSpace else { return false }
+        storage.refresh()
+        return startReviewedCleanup(shown, allowIrreversible: false, checkedIDs: checkedIDs, permanently: permanently)
+    }
+
+    private func startReviewedCleanup(_ shown: CleanupReview, allowIrreversible: Bool,
+                                      checkedIDs: Set<String>? = nil, permanently: Bool = false) -> Bool {
+        guard !isWorking, stagedHistoryError == nil, isDiscoveryCurrent, presentedReview?.id == shown.id, let auditSession,
+              shown.approvedIDs(auditURL: auditSession.auditURL, candidates: reviewCandidates(shown),
+                                allowIrreversible: allowIrreversible) != nil else { return false }
+        let review: CleanupReview
+        if let checkedIDs {
+            guard let subset = shown.checkedCriticalItems(checkedIDs, permanently: permanently) else { return false }
+            review = subset
+        } else { review = shown }
+        guard canReadReceiptsBeforeMutation() else { return false }
+        let ids = review.candidates.map(\.id)
         let reviewedPolicy = preferences
         let priorProject: String?
         switch review.scope {
@@ -497,11 +515,13 @@ final class CleanupModel {
                 if !touched.isEmpty {
                     postCleanupBaselines[auditSession.payload.host + "|" + auditSession.payload.home, default: []].formUnion(touched)
                 }
+                let existingPaths = Set(stagedItems.map(\.path))
                 stagedItems = StagedTrashStore.merging(stagedItems, with: outcome.stagedItems)
                 var warnings = [outcome.trackingWarning, outcome.stagedItems.isEmpty ? nil : saveStagedItems()].compactMap { $0 }
                 selectedIDs.subtract(ids)
                 let next = review.permanentHandoff(outcome: outcome, warnings: warnings)
-                    .flatMap { $0.matches(currentItems: stagedItems) && stagedInventory.recheck($0.items) ? $0 : nil }
+                    .flatMap { existingPaths.isDisjoint(with: $0.items.map(\.path)) && $0.matches(currentItems: stagedItems)
+                        && stagedInventory.recheck($0.items) ? $0 : nil }
                 if review.requestsPermanentReview && next == nil { warnings.append(AppStrings.permanentHandoffStopped) }
                 let report = CleanupRunReport(result: outcome.result, approved: review.candidates, warnings: warnings)
                 journal.record(report, kind: .cleanup, tracked: outcome.stagedItems)
@@ -513,7 +533,7 @@ final class CleanupModel {
                                        policy: reviewedPolicy, project: priorProject)
                 }
                 if let next {
-                    destination = .staged
+                    if review.scope != .criticalSpace { destination = .staged }
                     presentedStagedReview = next
                 } else {
                     presentedCleanupReport = report
@@ -724,6 +744,7 @@ final class CleanupModel {
                             payload: AuditPayload, policy: CleanupPreferences, project: String?) {
         // A capacity-driven plan must recalculate its target rather than resurrect old suggestions.
         if case .spaceGoal = review.scope { retryContext = nil; return }
+        if review.scope == .criticalSpace { retryContext = nil; return }
         retryContext = CleanupRetrySelection(approved: review.candidates, result: result).map {
             RetryReviewContext(reportID: report.id, previousAudit: review.auditURL,
                                home: payload.home, host: payload.host, policy: policy,

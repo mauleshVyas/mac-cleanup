@@ -114,12 +114,85 @@ func run() throws {
         return
     }
     let trashReceipt = CommandLine.arguments.contains("--receipt-trash")
+    if CommandLine.arguments.contains("--critical-space-permanent") {
+        let path = "/private/tmp/mac-cleanup-refresh-preview/"
+        let first = "Example completed build cache", second = "Example package cache"
+        func sheet() -> [AXUIElement] { find("AXSheet", "").map { flatten([$0]) } ?? [] }
+        func button(_ name: String) -> AXUIElement? {
+            sheet().first { string($0, kAXRoleAttribute) == "AXButton" && label($0).trimmingCharacters(in: .whitespacesAndNewlines) == name }
+        }
+        func sheetButton(_ name: String, enabled: Bool = true) throws -> AXUIElement {
+            try until({
+                guard let control = button(name), (attr(control, kAXEnabledAttribute) as? NSNumber)?.boolValue == enabled else { return nil }
+                return control
+            }, "Expected \(name) to be \(enabled ? "enabled" : "disabled")")
+        }
+        func checkbox(_ name: String, checked: Bool) throws -> AXUIElement {
+            try until({ sheet().first {
+                string($0, kAXRoleAttribute) == "AXCheckBox" && label($0).contains(name)
+                    && (attr($0, kAXValueAttribute) as? NSNumber)?.boolValue == checked
+            } }, "Expected \(name) to be \(checked ? "checked" : "unchecked")")
+        }
+        let trash = "Move Selected to Trash", permanent = "Delete Permanently…"
+        let confirm = "Permanently Delete Reviewed Items"
+        _ = try checkbox(second, checked: true)
+        let initial = sheet().map(label).joined(separator: "\n")
+        try expect(initial.contains("Review Safe Items") && initial.contains(path + "cache") && initial.contains(path + "other")
+                   && !initial.contains(path + "protected") && initial.contains("Moving to Trash alone doesn’t free space.")
+                   && initial.contains("Cancel there to keep them in Trash."),
+                   "Refusing to act on anything but the two safe synthetic suggestions and their disclosure")
+        try press(checkbox(first, checked: true))
+        try press(checkbox(second, checked: true))
+        _ = try sheetButton(trash, enabled: false)
+        _ = try sheetButton(permanent, enabled: false)
+        try press(checkbox(second, checked: false))
+        _ = try checkbox(first, checked: false)
+        _ = try checkbox(second, checked: true)
+        let toTrash = try sheetButton(trash)
+        let toPermanent = try sheetButton(permanent)
+        if CommandLine.arguments.contains("--cancel-review") {
+            try press(sheetButton("Cancel"))
+            _ = try until({ find("AXSheet", "") == nil ? root : nil }, "Initial Cancel did not dismiss")
+            print("PASS: exact safe suggestions, empty selection disabled, subset cancelled before staging")
+            return
+        }
+        if CommandLine.arguments.contains("--trash-subset") {
+            try press(toTrash)
+            _ = try get("AXStaticText", "Moved to Trash: 1")
+            try expect(button(confirm) == nil, "Trash unexpectedly offered irreversible confirmation")
+            try press(sheetButton("Done"))
+            _ = try until({ find("AXSheet", "") == nil ? root : nil }, "Trash receipt did not dismiss")
+            print("PASS: default Trash action staged only the checked synthetic row")
+            return
+        }
+        try press(toPermanent)
+        _ = try sheetButton(confirm)
+        let staged = sheet().map(label).joined(separator: "\n")
+        try expect(staged.contains(path + "Trash/cache:other") && staged.contains(second) && staged.contains("1 item ·")
+                   && staged.contains("This cannot be undone.") && !staged.contains(first)
+                   && !staged.contains("Trash/cache:cache") && !staged.contains("protected"),
+                   "Unexpected final confirmation: not the exact newly staged synthetic receipt")
+        if CommandLine.arguments.contains("--confirm-fixture") {
+            try press(sheetButton(confirm))
+            _ = try get("AXStaticText", "Permanently deleted: 1")
+            try press(sheetButton("Done"))
+            _ = try until({ find("AXSheet", "") == nil ? root : nil }, "Simulated deletion receipt did not dismiss")
+            print("PASS: selected subset alone reached separate confirmation and simulated permanent-deletion receipt")
+        } else {
+            try press(sheetButton("Cancel"))
+            _ = try until({ find("AXSheet", "") == nil ? root : nil }, "Final Cancel did not dismiss")
+            _ = try get("AXWindow", "Overview")
+            try expect(find("AXStaticText", "Permanently deleted: 1") == nil, "Cancel produced a deletion receipt")
+            print("PASS: cancelled the exact final confirmation in Overview without a permanent-deletion receipt")
+        }
+        return
+    }
     if CommandLine.arguments.contains("--critical-space") {
         let sheet = flatten([try get("AXSheet", "")])
         let content = sheet.map(label).joined(separator: "\n")
         try expect(content.contains("/private/tmp/mac-cleanup-refresh-preview/cache") && content.contains("Example completed build cache")
                    && !content.contains("/private/tmp/mac-cleanup-refresh-preview/other") && !content.contains("/private/tmp/mac-cleanup-refresh-preview/protected")
-                   && content.contains("Moving them to Trash does not free the space yet"), "Unexpected critical-space review or disclosure")
+                   && content.contains("Moving to Trash alone doesn’t free space."), "Unexpected critical-space review or disclosure")
         guard let move = sheet.first(where: { string($0, kAXRoleAttribute) == "AXButton" && label($0).contains("Move Selected to Trash") }),
               (attr(move, kAXEnabledAttribute) as? NSNumber)?.boolValue == true else { throw CheckFailure("No enabled, reviewed Trash action") }
         if CommandLine.arguments.contains("--confirm-fixture") {

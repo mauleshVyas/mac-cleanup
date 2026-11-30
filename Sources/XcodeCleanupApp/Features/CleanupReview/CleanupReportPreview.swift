@@ -21,15 +21,16 @@ enum CleanupReportPreview {
         let budget = mode == "budget-alert" || mode == "workspace-growth"
         let watchBanner = mode == "ready-watch-banner" && Bundle.main.bundleIdentifier == "com.codex.mac-cleanup.budget-fixture"
         let cleanupRefresh = mode == "cleanup-refresh"
-        let critical = ["critical-space", "critical-space-banner"].contains(mode)
+        let criticalPermanent = mode == "critical-space-permanent"
+        let critical = criticalPermanent || ["critical-space", "critical-space-banner"].contains(mode)
         let criticalBanner = mode == "critical-space-banner" && Bundle.main.bundleIdentifier == "com.codex.mac-cleanup.budget-fixture"
         let service = try PreviewOperations(selection: ["selection", "retry-review", "ready-watch", "planner"].contains(mode) || watchBanner || cleanupRefresh || critical,
                                             budget: budget, systemData: mode == "system-data", cleanupRefresh: cleanupRefresh || critical,
-                                            uninstall: mode == "uninstall")
+                                            uninstall: mode == "uninstall", criticalPermanent: criticalPermanent)
         let model = CleanupModel(defaults: defaults, service: service, notificationDelivery: PreviewNotifications(watchBanner: watchBanner, criticalBanner: criticalBanner),
                                  uninstaller: service, loadPersistedData: false, startMonitoring: false,
                                  storage: MenuBarStorage(capacityReader: {
-                                     if critical { return (999_500_000, 100_000_000_000) }
+                                     if critical { return (criticalPermanent ? 998_500_000 : 999_500_000, 100_000_000_000) }
                                      return mode == "growth" ? (nil, nil) : (UInt64(mode == "planner" ? 14 : 20) * 1_073_741_824, 100 * 1_073_741_824)
                                  }), plannerVolumeDevice: 1, inspectStaged: { item in
                                      guard mode == "staged-presence" else { return .present }
@@ -211,12 +212,15 @@ private actor PreviewOperations: CleanupOperations, ApplicationUninstalling {
     nonisolated let session: AuditSession
     private let cleanupRefresh: Bool
     private let uninstall: Bool
+    private let criticalPermanent: Bool
+    private var simulatedPermanentReceipts: [StagedTrashItem] = []
     private var issuedAppReview: ApplicationUninstallReview?
     private var postMoveSession: AuditSession?
 
-    init(selection: Bool, budget: Bool, systemData: Bool, cleanupRefresh: Bool, uninstall: Bool) throws {
+    init(selection: Bool, budget: Bool, systemData: Bool, cleanupRefresh: Bool, uninstall: Bool, criticalPermanent: Bool) throws {
         self.cleanupRefresh = cleanupRefresh
         self.uninstall = uninstall
+        self.criticalPermanent = criticalPermanent
         session = try Self.makeSession(selection: selection, budget: budget, systemData: systemData, cleanupRefresh: cleanupRefresh, uninstall: uninstall)
     }
 
@@ -291,7 +295,8 @@ private actor PreviewOperations: CleanupOperations, ApplicationUninstalling {
         guard !allowIrreversibleSimulatorDeletion else { throw PreviewError.disabled }
         if cleanupRefresh {
             // This rehearsal permits one exact simulated move. It never accesses these paths on disk.
-            guard postMoveSession == nil, selectedIDs == ["cache:cache"], auditSession.auditURL == session.auditURL else {
+            let permittedID = criticalPermanent ? "cache:other" : "cache:cache"
+            guard postMoveSession == nil, selectedIDs == [permittedID], auditSession.auditURL == session.auditURL else {
                 throw PreviewError.disabled
             }
         }
@@ -309,11 +314,20 @@ private actor PreviewOperations: CleanupOperations, ApplicationUninstalling {
         if cleanupRefresh {
             postMoveSession = try Self.makeSession(selection: true, budget: false, systemData: false,
                                                    cleanupRefresh: true, movedIDs: Set(selectedIDs))
+            if criticalPermanent { simulatedPermanentReceipts = items }
         }
         return ApplyOutcome(result: result, stagedItems: items, trackingWarning: nil)
     }
     func restore(_ item: StagedTrashItem) async throws -> TrashRestoreResult { throw PreviewError.disabled }
-    func permanentlyDelete(_ items: [StagedTrashItem]) async throws -> PermanentDeleteResult { throw PreviewError.disabled }
+    func permanentlyDelete(_ items: [StagedTrashItem]) async throws -> PermanentDeleteResult {
+        // Accept only the one receipt issued by this preview actor. Never touch the filesystem.
+        guard criticalPermanent, items.count == 1, items == simulatedPermanentReceipts, let item = items.first else {
+            throw PreviewError.disabled
+        }
+        simulatedPermanentReceipts = []
+        return .init(deletedPaths: [item.path], missingPaths: [], logicalBytes: item.logicalBytes,
+                     freeBytesBefore: nil, freeBytesAfter: nil, failure: nil)
+    }
 }
 private struct PreviewNotifications: StorageNotificationDelivery {
     var watchBanner = false

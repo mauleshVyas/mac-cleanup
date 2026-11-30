@@ -12,26 +12,34 @@ struct CleanupReviewSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var showSimulatorConfirmation = false
+    @State private var uncheckedIDs: Set<String> = []
+
+    private var isCritical: Bool { review.scope == .criticalSpace }
+    private var checked: [CleanupCandidate] { review.candidates.filter { !uncheckedIDs.contains($0.id) } }
 
     var body: some View {
+        let current = model.isCurrent(review)
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(review.requestsPermanentReview ? AppStrings.permanentStepTitle : (review.isRecommendedOnly ? AppStrings.quickCleanupTitle : AppStrings.reviewCleanup))
+                Text(isCritical ? AppStrings.criticalReviewTitle : (review.requestsPermanentReview ? AppStrings.permanentStepTitle : (review.isRecommendedOnly ? AppStrings.quickCleanupTitle : AppStrings.reviewCleanup)))
                     .font(.title2.bold())
                     .accessibilityAddTraits(.isHeader)
-                Text(AppStrings.reviewSummary(
-                    itemCount: review.candidates.count,
-                    size: StorageFormat.bytes(review.bytes)
-                ))
-                .font(.headline)
+                if isCritical {
+                    Text(AppStrings.StagedActions.summary(count: checked.count, size: StorageFormat.bytes(checked.reduce(0) { $0 + $1.bytes })))
+                        .font(.headline)
+                } else {
+                    Text(AppStrings.reviewSummary(itemCount: review.candidates.count, size: StorageFormat.bytes(review.bytes)))
+                        .font(.headline)
+                }
                 if case .recovered(let previous) = review.scope {
                     Text(AppStrings.recoveredSelection(review.candidates.count, previous)).font(.subheadline)
                 }
-                if review.scope == .spaceGoal(CleanupNotificationPolicy.criticalSpaceBytes) {
+                if isCritical {
                     Text(AppStrings.criticalReviewDetail).font(.subheadline)
+                } else {
+                    Text(review.requestsPermanentReview ? AppStrings.permanentStepDetail : (review.isRecommendedOnly ? AppStrings.quickReviewMessage : AppStrings.reviewOnlyMessage))
+                        .foregroundStyle(.secondary)
                 }
-                Text(review.requestsPermanentReview ? AppStrings.permanentStepDetail : (review.isRecommendedOnly ? AppStrings.quickReviewMessage : AppStrings.reviewOnlyMessage))
-                    .foregroundStyle(.secondary)
                 if !review.trashCandidates.isEmpty {
                     Text(AppStrings.cleanupBusyReview).font(.caption).foregroundStyle(.secondary)
                 }
@@ -43,8 +51,8 @@ struct CleanupReviewSheet: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
                     reviewSection(
-                        AppStrings.reviewTrashSection,
-                        message: AppStrings.reviewTrashMessage,
+                        isCritical ? AppStrings.criticalItemsSection : AppStrings.reviewTrashSection,
+                        message: isCritical ? AppStrings.criticalItemsMessage : AppStrings.reviewTrashMessage,
                         candidates: review.trashCandidates
                     )
                     reviewSection(
@@ -60,7 +68,7 @@ struct CleanupReviewSheet: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 10) {
-                if !model.isCurrent(review) {
+                if !current {
                     Label(AppStrings.reviewChangedMessage, systemImage: "exclamationmark.circle")
                         .foregroundStyle(.secondary)
                 }
@@ -68,16 +76,21 @@ struct CleanupReviewSheet: View {
                     Button(review.scope == .selection ? AppStrings.backToSelection : AppStrings.cancel, role: .cancel) { dismiss() }
                         .keyboardShortcut(.cancelAction)
                     Spacer()
-                    if review.irreversibleCandidates.isEmpty {
+                    if isCritical {
+                        Button(AppStrings.moveToTrash) { applyChecked(permanently: false) }
+                            .disabled(checked.isEmpty || !current)
+                        Button(AppStrings.StagedActions.deletePermanently, role: .destructive) { applyChecked(permanently: true) }
+                            .disabled(checked.isEmpty || !current)
+                    } else if review.irreversibleCandidates.isEmpty {
                         Button(trashConfirmationTitle, role: .destructive) {
                             apply(allowIrreversible: false)
                         }
-                        .disabled(!model.isCurrent(review))
+                        .disabled(!current)
                     } else {
                         Button(AppStrings.confirmSimulatorDeletion) {
                             showSimulatorConfirmation = true
                         }
-                        .disabled(!model.isCurrent(review))
+                        .disabled(!current)
                     }
                 }
             }
@@ -119,7 +132,15 @@ struct CleanupReviewSheet: View {
                 ForEach(candidates) { candidate in
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .firstTextBaseline) {
-                            Text(candidate.label).font(.headline)
+                            if isCritical {
+                                Toggle(candidate.label, isOn: Binding(get: { !uncheckedIDs.contains(candidate.id) }, set: { on in
+                                    if on { uncheckedIDs.remove(candidate.id) } else { uncheckedIDs.insert(candidate.id) }
+                                }))
+                                .toggleStyle(.checkbox)
+                                .font(.headline)
+                            } else {
+                                Text(candidate.label).font(.headline)
+                            }
                             RiskBadge(risk: candidate.risk)
                             Spacer(minLength: 8)
                             Text(StorageFormat.bytes(candidate.bytes))
@@ -152,12 +173,16 @@ struct CleanupReviewSheet: View {
         _ = model.applyReviewedSelection(review, allowIrreversible: allowIrreversible)
     }
 
+    private func applyChecked(permanently: Bool) {
+        _ = model.applyCriticalSelection(review, checkedIDs: Set(checked.map(\.id)), permanently: permanently)
+    }
+
     private var trashConfirmationTitle: String {
         if review.requestsPermanentReview { return AppStrings.stageAndContinue }
         switch review.scope {
         case .recommended: return AppStrings.moveSafeToTrash
         case .row: return AppStrings.moveOne
-        case .selection, .projectBundles, .recovered, .spaceGoal: return AppStrings.moveToTrash
+        case .selection, .projectBundles, .recovered, .spaceGoal, .criticalSpace: return AppStrings.moveToTrash
         }
     }
 }

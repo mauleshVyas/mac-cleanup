@@ -25,7 +25,7 @@ public struct CleanupReview: Identifiable, Sendable {
     public let id = UUID()
     public let auditURL: URL
     public let candidates: [CleanupCandidate]
-    public enum Scope: Equatable, Sendable { case selection, row, recommended, projectBundles(String), recovered(previousCount: Int), spaceGoal(UInt64) }
+    public enum Scope: Equatable, Sendable { case selection, row, recommended, projectBundles(String), recovered(previousCount: Int), spaceGoal(UInt64), criticalSpace }
     public let scope: Scope
     public let requestsPermanentReview: Bool
     public var isRecommendedOnly: Bool { scope == .recommended }
@@ -49,6 +49,7 @@ public struct CleanupReview: Identifiable, Sendable {
         if case .spaceGoal(let target) = scope {
             guard target > 0, !requestsPermanentReview, candidates.allSatisfy(\.isRecommended) else { return nil }
         }
+        if scope == .criticalSpace, !candidates.allSatisfy(\.isRecommended) { return nil }
         guard !candidates.isEmpty, candidates.allSatisfy(\.isActionable),
               Set(candidates.map(\.id)).count == candidates.count,
               scope != .row || candidates.count == 1,
@@ -65,6 +66,14 @@ public struct CleanupReview: Identifiable, Sendable {
     public var irreversibleCandidates: [CleanupCandidate] { candidates.filter(\.isIrreversible) }
     public var bytes: UInt64 { candidates.reduce(0) { $0 + $1.bytes } }
 
+    /// Preserve the identities and order displayed by the alert, never substitute new suggestions.
+    public func checkedCriticalItems(_ ids: Set<String>, permanently: Bool) -> Self? {
+        guard scope == .criticalSpace, !ids.isEmpty else { return nil }
+        let checked = candidates.filter { ids.contains($0.id) }
+        guard checked.count == ids.count else { return nil }
+        return Self(auditURL: auditURL, candidates: checked, scope: scope, requestsPermanentReview: permanently)
+    }
+
     public func matches(auditURL: URL?, candidates: [CleanupCandidate]) -> Bool {
         self.auditURL == auditURL && self.candidates == candidates
     }
@@ -80,6 +89,7 @@ public struct CleanupReview: Identifiable, Sendable {
         if case .projectBundles = scope, allowIrreversible { return nil }
         if case .recovered = scope, allowIrreversible { return nil }
         if case .spaceGoal = scope, allowIrreversible { return nil }
+        if scope == .criticalSpace, allowIrreversible { return nil }
         return self.candidates.map(\.id)
     }
 }

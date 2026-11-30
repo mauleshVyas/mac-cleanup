@@ -63,7 +63,7 @@ struct ContentView: View {
             ApplicationUninstallSheet(request: request, model: model).id(request.id)
         }
         .sheet(item: $model.presentedReview) { review in
-            CleanupReviewSheet(review: review, model: model)
+            CleanupReviewSheet(review: review, model: model).id(review.id)
         }
         .sheet(item: $model.presentedStagedReview) { review in
             StagedDeletionReviewSheet(model: model, review: review)

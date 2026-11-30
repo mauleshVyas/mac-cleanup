@@ -11,3 +11,4 @@
 - Keep the existing Dock icon after the user prefers it. Small-size legibility
   alone is not a reason to replace familiar artwork; show future variants
   separately before changing the bundled icon.
+- For a low-space alert, distinguish moving files to Trash from freeing disk space. Offer verified permanent deletion in the same review flow, without treating the notification click or a move as permission to delete.

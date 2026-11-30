@@ -22,6 +22,8 @@ offline resource of Core, not a separately installed tool.
 
 A critical-capacity notification carries only a category/action, never cleanup paths or approval. `CleanupNotificationState` persists the below-1-GB episode; only actual capacity samples rearm it. `CriticalSpaceRoute` returns a click to the window through the launch handoff and reuses the same-volume `FreeSpacePlan` review. Use the isolated `critical-space-banner` fixture with the verifier’s `--critical-space --banner-action --closed-window` flags to exercise the system action without modifying real files.
 
+Only the dedicated `criticalSpace` review offers an independently checked subset of that plan. Both actions verify the full displayed plan against a fresh capacity sample and current audit before staging. Permanent deletion opens the existing itemized receipt confirmation in place, never from notification payloads or global selection. Partial, untracked or previously tracked Trash paths cannot advance. Use the `critical-space-permanent` fixture with `scripts/verify-menu-and-budget.swift --critical-space-permanent`: by default it cancels the final confirmation; add `--confirm-fixture`, `--trash-subset`, or `--cancel-review` to verify the other outcomes.
+
 The window, menu bar and settings share one `CleanupModel`. Feature views own
 their transient UI state. They request operations through the model instead of
 running shell commands or changing files. The model's feature extensions expose

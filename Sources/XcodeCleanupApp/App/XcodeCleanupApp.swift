@@ -39,7 +39,7 @@ private final class CleanupAppDelegate: NSObject, NSApplicationDelegate, UNUserN
 
     #if DEBUG
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if ProcessInfo.processInfo.environment["MAC_CLEANUP_QA_RESULT"] == "critical-space",
+        if let mode = ProcessInfo.processInfo.environment["MAC_CLEANUP_QA_RESULT"], ["critical-space", "critical-space-permanent"].contains(mode),
            Bundle.main.bundleIdentifier == "com.codex.mac-cleanup.budget-fixture" {
             let content = UNMutableNotificationContent()
             StorageAlertRoute.criticalSpace.attach(to: content)
