@@ -1,5 +1,6 @@
 # Interaction lessons
 
+- Check the accessibility tree both before and after selecting a custom folder. A visible filename must not merge the adjacent Choose and Stop Scanning actions into a single inaccessible row.
 - A cleanup receipt is history, not the current inventory. After a mutation, verify the list the user returns to, including partial success and cancellation of a follow-up confirmation; it must not require a manual rescan.
 
 - A selection needs a visible next action beside its count and size. Do not make

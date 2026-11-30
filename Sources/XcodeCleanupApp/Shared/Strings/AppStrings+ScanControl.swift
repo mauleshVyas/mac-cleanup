@@ -8,6 +8,16 @@ import Foundation
 import XcodeCleanupCore
 
 extension AppStrings {
+    static let xcodeLocations = "Custom Xcode locations"
+    static let xcodeSettingsTab = "Xcode"
+    static let reviewProjectDerivedData = "Review Project DerivedData…"
+    static let derivedLocation = "DerivedData folder"
+    static let archiveLocation = "Archives folder"
+    static let chooseLocation = "Choose…"
+    static let clearLocation = "Remove"
+    static func chooseXcodeLocation(_ kind: String) -> String { "Choose custom \(kind)" }
+    static func clearXcodeLocation(_ kind: String) -> String { "Stop scanning custom \(kind)" }
+    static let xcodeLocationHint = "Choose dedicated folders from Xcode’s Locations settings. The standard folders are still scanned. Removing a location only stops scanning it. Scan again to update the results."
     static let scanGuidance = "Scan Guidance"
     static let scanGuidanceDetail = "Understand protected items and incomplete measurements. Checking a condition again never grants cleanup permission."
     static let cancelScan = "Cancel Scan"

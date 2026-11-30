@@ -17,6 +17,8 @@ offline resource of Core, not a separately installed tool.
 | History, schedules, scan lifecycle or Trash receipts | The matching Core folder: `Storage/`, `Monitoring/`, `Scan/` or `Trash/` |
 | Discovery, fingerprints, activity checks or scanner apply behavior | `Sources/XcodeCleanupCore/Resources/xcode_disk_cleanup.py` |
 | Scanner reporting, device-name lookup or policy wording | `Sources/XcodeCleanupCore/Resources/cleanup_scanner/` |
+| Custom Xcode root validation, archive ordering and guarded project DerivedData | `cleanup_scanner/xcode_locations.py`; both scan and apply enforce these boundaries |
+| Versioned documentation and per-version device logs | `cleanup_scanner/versioned_storage.py`; preserve newest, ambiguous and unknown entries |
 
 ## Keep presentation separate from permission to act
 

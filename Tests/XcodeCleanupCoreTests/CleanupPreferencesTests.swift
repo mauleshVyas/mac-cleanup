@@ -10,6 +10,19 @@ import Testing
 @testable import XcodeCleanupCore
 
 struct CleanupPreferencesTests {
+    @Test func customXcodeRootsRoundTripAndInvalidatePreviousScan() throws {
+        var settings = try JSONDecoder().decode(CleanupPreferences.self, from: Data("{}".utf8))
+        #expect(settings.customDerivedDataRoot == nil && settings.customArchivesRoot == nil)
+        let before = settings
+        settings.customDerivedDataRoot = "/Users/fixture/My Builds"
+        settings.customArchivesRoot = "/Volumes/Developer/Archive Collection"
+        #expect(!settings.hasSameDiscoveryPolicy(as: before))
+        #expect(settings.auditArguments.suffix(4) == ["--derived-data-root", "/Users/fixture/My Builds",
+                                                      "--archives-root", "/Volumes/Developer/Archive Collection"])
+        #expect(try JSONDecoder().decode(CleanupPreferences.self, from: JSONEncoder().encode(settings)) == settings)
+        settings.customArchivesRoot = nil
+        #expect(!settings.auditArguments.contains("--archives-root"))
+    }
     @Test func conservativeDefaultsDoNotEnableBackgroundActions() throws {
         let value = CleanupPreferences()
         #expect(!value.scheduledChecksEnabled)

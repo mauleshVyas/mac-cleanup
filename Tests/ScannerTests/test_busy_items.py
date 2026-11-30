@@ -83,12 +83,16 @@ class BusyItemTests(unittest.TestCase):
     def test_unknown_open_or_process_inspection_protects_diagnostics(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory).resolve()
-            (home / "Library/Developer/Xcode/iOS Device Logs").mkdir(parents=True)
+            root = home / "Library/Developer/Xcode/iOS Device Logs"
+            older = root / "Device Logs 15.0"
+            older.mkdir(parents=True)
+            (root / "Device Logs 16.0").mkdir()
             for open_paths, commands in [(None, ()), (set(), None)]:
                 with self.subTest(open_paths=open_paths, commands=commands), mock.patch.object(
                     ENGINE, "process_commands", return_value=commands
-                ):
-                    candidate = self.audit_diagnostics(home, open_paths)["candidates"][0]
+                ), mock.patch.object(ENGINE, "current_xcode_versions", return_value={(16,)}):
+                    candidates = self.audit_diagnostics(home, open_paths)["candidates"]
+                    candidate = next(row for row in candidates if row["path"] == str(older))
                     self.assertEqual(candidate["action"], "report-only")
                     self.assertEqual(candidate["reason"], ENGINE.PolicyMessages.INSPECTION_UNAVAILABLE)
 
@@ -118,14 +122,16 @@ class BusyItemTests(unittest.TestCase):
     def test_logs_recheck_includes_both_diagnostic_locations(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory).resolve()
-            paths = [home / "Library/Logs/CoreSimulator", home / "Library/Developer/Xcode/iOS Device Logs"]
+            paths = [home / "Library/Logs/CoreSimulator", home / "Library/Developer/Xcode/iOS Device Logs/Device Logs 15.0"]
             for path in paths:
                 path.mkdir(parents=True)
+            (paths[1].parent / "Device Logs 16.0").mkdir()
             args = ENGINE.build_parser().parse_args(["audit", "--home", str(home), "--recheck-group", "logs"])
-            with mock.patch.object(ENGINE, "open_file_paths", return_value={str(path / "active.log") for path in paths}):
+            with mock.patch.object(ENGINE, "open_file_paths", return_value={str(path / "active.log") for path in paths}), \
+                 mock.patch.object(ENGINE, "current_xcode_versions", return_value={(16,)}):
                 result = ENGINE.audit(args)
             self.assertEqual({i["candidate_id"] for i in result["scan_issues"]},
-                             {"logs:coresimulator-logs", "logs:ios-device-logs"})
+                             {"logs:coresimulator-logs", "logs:ios-device-logs:Device Logs 15.0"})
             self.assertNotIn("candidates", result)
 
     def test_generic_path_recheck_is_scoped_and_never_authorizes_cleanup(self):

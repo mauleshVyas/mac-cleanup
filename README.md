@@ -199,7 +199,7 @@ Cleanup** replaces the whole selection with recommended items only.
 - Large personal files discovered through Spotlight metadata.
 - Large installed applications and Application Support directories.
 - iPhone/iPad backups, Mail, Messages, iCloud Drive local data, Photos libraries,
-  user Trash, archives/dSYMs, signing assets, custom or unknown DocSets, current DeviceSupport, selected/current
+  user Trash, distributed/newest/uncertain archives and their dSYMs, signing assets, custom or unknown DocSets, current DeviceSupport, selected/current
   runtimes, MobileBuildMCP verification evidence, and Codex user/configuration
   data.
 
@@ -207,6 +207,14 @@ The automatic scan never blindly recurses through the home folder or source
 repositories. Spotlight-backed discovery avoids opening cloud-backed Downloads,
 Desktop, and personal documents. The command-line engine retains `--scan-root`
 for an explicitly bounded project-local `.build` or `.derived-data` audit.
+
+### Reviewing Xcode storage (2.14)
+
+- The scan checks both `~/Library/Developer/XcodeBuildMCP/workspaces` and `~/Library/Developer/MobileBuildMCP/workspaces` automatically. Developer lists discovered items, not every provider: an empty workspace doesn't produce a cleanup row.
+- In **Settings → Xcode**, optionally choose dedicated DerivedData and Archives locations, then **Scan Now**. Defaults stay enabled. The selected folder itself is never a cleanup item. Overlapping or redirected roots are rejected; locations on a different filesystem from the home Trash are inspection-only. CLI equivalents: `--derived-data-root` and `--archives-root`.
+- In **Developer** storage, open a recognized project's DerivedData row and choose **Review Project DerivedData…**. This is a manual Trash action, not a Quick Cleanup recommendation. Xcode or build activity blocks it. Expect a rebuild, reindex and possible dependency downloads. Unrecognized custom layouts and shared compiler caches are not cleanup targets.
+- Versioned documentation caches are compared numerically among siblings, including Apple-namespaced layouts. Old device-log artifacts are reviewed individually, not as an entire log directory; newest/current, unknown and in-use diagnostics are not offered. Deleting history does not recreate the old crash reports.
+- macOS DeviceSupport is included. Archives are compared within the same app and storage location. Even for a superseded archive, lack of a local Organizer record does **not** prove it was never shipped from CI or another Mac. Keep the archive if you might need its symbols.
 
 ## APFS and “System Data” limits
 

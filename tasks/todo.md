@@ -1,5 +1,21 @@
 # Repository baseline
 
+## Xcode cleanup coverage and safety — 2026-11-30
+
+- [x] Recognize flat and nested versioned documentation caches; retain numerically newest versions, unknown data, and links.
+- [x] Review older device-log versions individually without losing current/unknown diagnostics; add macOS DeviceSupport.
+- [x] Offer review-only project DerivedData and persist explicit custom DerivedData/Archives roots; validate ownership, overlap, and build activity before moving anything.
+- [x] Exercise scanner fixtures, Swift policy and preference tests, the package build, and accessible settings controls without cleaning actual user data.
+- [x] Document the behavior and verification limits before handoff.
+
+### Review — Xcode cleanup coverage
+
+- Passed 211 Swift tests and 128 Python scanner tests. Filesystem mutations used disposable fixtures. The native settings fixture exposed both labeled folder pickers, cancellation and removal of a selected custom location; no production settings were changed. Spoken VoiceOver was not tested.
+- Extracted the 2.14.0 (28) universal ZIP, checked both executable slices and the ad-hoc signature, compared bundled scanner sources to the checkout, and ran its CLI help. No Intel execution, notarization, publication or installation was performed.
+- Both build-MCP workspace roots are already scanned; the Developer section shows artifacts, not empty provider folders. The README now explains the distinction.
+
+## Baseline checklist
+
 - [x] Record the current 2.4.2 app, tests, icon and build script on `main`.
 - [x] Split application navigation, browsing, review and overview into feature owners;
   keep shared UI components and display strings distinct from cleanup policy.

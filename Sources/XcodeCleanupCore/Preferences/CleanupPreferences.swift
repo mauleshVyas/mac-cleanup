@@ -25,6 +25,9 @@ public struct CleanupPreferences: Codable, Equatable, Sendable {
     public var keepLatestTestBundles = 2
     public var minimumTestBundleAgeHours = 24
     public var excludedPaths: [String] = []
+    /// Optional additional Xcode roots selected by the user. Never used as deletion targets.
+    public var customDerivedDataRoot: String?
+    public var customArchivesRoot: String?
     public var projectPolicies: [String: ProjectRetentionPolicy] = [:]
     public var invalidProjectPolicyIDs: [String] = []
 
@@ -37,6 +40,7 @@ public struct CleanupPreferences: Codable, Equatable, Sendable {
         case lowSpaceAlertsEnabled, cleanupAlertsEnabled, budgetAlertsEnabled
         case quietHoursEnabled, quietHoursStartHour, quietHoursEndHour, minimumCleanupSuggestionGB
         case minimumTestBundleAgeHours, excludedPaths, projectPolicies, invalidProjectPolicyIDs
+        case customDerivedDataRoot, customArchivesRoot
     }
 
     public init(from decoder: Decoder) throws {
@@ -58,6 +62,8 @@ public struct CleanupPreferences: Codable, Equatable, Sendable {
         keepLatestTestBundles = try values.decodeIfPresent(Int.self, forKey: .keepLatestTestBundles) ?? keepLatestTestBundles
         minimumTestBundleAgeHours = try values.decodeIfPresent(Int.self, forKey: .minimumTestBundleAgeHours) ?? minimumTestBundleAgeHours
         excludedPaths = try values.decodeIfPresent([String].self, forKey: .excludedPaths) ?? []
+        customDerivedDataRoot = try values.decodeIfPresent(String.self, forKey: .customDerivedDataRoot)
+        customArchivesRoot = try values.decodeIfPresent(String.self, forKey: .customArchivesRoot)
         invalidProjectPolicyIDs = try values.decodeIfPresent([String].self, forKey: .invalidProjectPolicyIDs) ?? []
         if values.contains(.projectPolicies), !(try values.decodeNil(forKey: .projectPolicies)) {
             if let projects = try? values.nestedContainer(keyedBy: ProjectKey.self, forKey: .projectPolicies) {
@@ -99,6 +105,8 @@ public struct CleanupPreferences: Codable, Equatable, Sendable {
             "--test-products-min-age-hours", String(value.minimumTestBundleAgeHours)
         ]
         for path in value.excludedPaths { arguments += ["--exclude-path", path] }
+        if let path = value.customDerivedDataRoot { arguments += ["--derived-data-root", path] }
+        if let path = value.customArchivesRoot { arguments += ["--archives-root", path] }
         if !value.projectPolicies.isEmpty {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]

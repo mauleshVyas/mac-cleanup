@@ -138,7 +138,8 @@ struct CandidateRow: View {
             uninstallAction
         } else if candidate.isActionable {
             let targets = isSelected ? selection : CandidateActionSummary([candidate])
-            Button(targets.primaryTitle) { model.presentCandidateAction(on: candidate) }
+            Button(targets.count == 1 && candidate.id.hasPrefix("derived-project:")
+                   ? AppStrings.reviewProjectDerivedData : targets.primaryTitle) { model.presentCandidateAction(on: candidate) }
                 .disabled(!model.canReviewCandidateActions)
             if targets.offersPermanentChoice {
                 Button(AppStrings.permanentAction(targets.count), role: .destructive) {

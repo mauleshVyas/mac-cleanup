@@ -12,11 +12,13 @@ import os
 import plistlib
 import re
 import signal
+import stat
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 from typing import Any, Iterable
 from xml.parsers.expat import ExpatError
 
@@ -26,8 +28,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 _previous_bytecode_setting = sys.dont_write_bytecode
 sys.dont_write_bytecode = True
 try:
-    from cleanup_scanner.device_catalog import DEVICE_SUPPORT_NAME, device_support_label, device_support_model_names
+    from cleanup_scanner import versioned_storage
+    from cleanup_scanner.device_catalog import device_support_label, device_support_model_names
     from cleanup_scanner.messages import PolicyMessages
+    from cleanup_scanner.xcode_locations import (SHARED_CACHES, archive_identity, archive_rank, crosses_xcode_root,
+                                                recognizable_product, root_key, xcode_roots)
     from cleanup_scanner.reporting import gibibytes, markdown_report
 finally:
     sys.dont_write_bytecode = _previous_bytecode_setting
@@ -107,6 +112,7 @@ class Candidate:
     device_set: str | None = None
     fingerprint: dict[str, int] | None = None
     blocker: str | None = None
+    xcode_owner: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
@@ -229,11 +235,22 @@ def seconds_unchanged(path: Path) -> int | None:
 
 
 def safe_plist(path: Path) -> dict[str, Any]:
+    limit = 4 * 1024 * 1024
     try:
-        with path.open("rb") as stream:
-            value = plistlib.load(stream)
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        try:
+            meta = os.fstat(fd)
+            if not stat.S_ISREG(meta.st_mode) or meta.st_size > limit:
+                return {}
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                raw = stream.read(limit + 1)
+            if len(raw) > limit:
+                return {}
+            value = plistlib.loads(raw)
             return value if isinstance(value, dict) else {}
-    except (FileNotFoundError, plistlib.InvalidFileException, PermissionError, OSError):
+        finally:
+            os.close(fd)
+    except (plistlib.InvalidFileException, OSError, ExpatError, ValueError, TypeError, OverflowError, IndexError, RecursionError):
         return {}
 
 
@@ -252,6 +269,7 @@ def candidate_for_path(
     blocker: str | None = None,
     identifier: str | None = None,
     device_set: str | None = None,
+    xcode_owner: str | None = None,
 ) -> Candidate:
     size = directory_measurement(path) if measured_size is None else measured_size
     # du measures allocation; an ordinary file's identity uses its logical length.
@@ -273,19 +291,24 @@ def candidate_for_path(
         regeneration_cost=regeneration_cost,
         fingerprint=identity,
         blocker=blocker,
+        xcode_owner=xcode_owner,
         identifier=identifier,
         device_set=device_set,
     )
 
 
-def inspect_derived_data(home: Path) -> list[Candidate]:
-    root = home / "Library/Developer/Xcode/DerivedData"
+def inspect_derived_data(home: Path, root: Path | None = None, only: Path | None = None) -> list[Candidate]:
+    default = home / "Library/Developer/Xcode/DerivedData"
+    root = root or default
+    custom = root != default
+    namespace = root_key(root) + ":" if custom else ""
     candidates: list[Candidate] = []
-    if not root.is_dir():
+    if not root.is_dir() or root != root.resolve(strict=False):
         return candidates
 
-    for entry in sorted(root.iterdir()):
-        if not entry.is_dir() or entry.is_symlink():
+    for entry in ([only] if only is not None else sorted(root.iterdir())):
+        if (entry.parent != root or not entry.is_dir() or entry.is_symlink() or entry.name in SHARED_CACHES
+                or (entry / "info.plist").is_symlink() or (entry / ".git").exists()):
             continue
         metadata = safe_plist(entry / "info.plist")
         workspace = metadata.get("WorkspacePath")
@@ -300,23 +323,38 @@ def inspect_derived_data(home: Path) -> list[Candidate]:
         if age is not None:
             evidence.append(f"Unchanged for {age} days.")
 
-        if isinstance(workspace, str):
+        recognized = recognizable_product(entry, workspace)
+        if custom and (not recognized or entry.stat().st_uid != os.getuid()
+                       or (entry / "info.plist").lstat().st_uid != os.getuid()):
+            continue
+        if isinstance(workspace, str) and Path(workspace).is_absolute():
             workspace_path = Path(workspace).expanduser()
             evidence.append(f"Recorded workspace: {workspace}")
             if not workspace_path.exists():
                 candidates.append(
                     candidate_for_path(
-                        candidate_id=f"derived-missing:{entry.name}",
+                        candidate_id=f"derived-missing:{namespace}{entry.name}",
+                        xcode_owner=workspace,
                         category="DerivedData",
                         label=f"DerivedData for missing workspace: {entry.name}",
                         path=entry,
-                        risk="regenerable",
+                        risk="destructive" if custom else "regenerable",
                         action="trash-path",
-                        reason="The recorded workspace no longer exists.",
+                        reason=PolicyMessages.CUSTOM_DERIVED_REASON if custom else "The recorded workspace no longer exists.",
                         evidence=evidence,
                         regeneration_cost="Rebuild and package resolution if the project returns.",
                     )
                 )
+                continue
+            if recognized:
+                candidates.append(candidate_for_path(
+                    candidate_id=f"derived-project:{namespace}{entry.name}",
+                    xcode_owner=workspace,
+                    category=PolicyMessages.DERIVED_DATA,
+                    label=PolicyMessages.PROJECT_DERIVED_LABEL.format(project=workspace_path.stem),
+                    path=entry, risk="destructive", action="trash-path",
+                    reason=PolicyMessages.PROJECT_DERIVED_REASON, evidence=evidence,
+                    regeneration_cost=PolicyMessages.PROJECT_DERIVED_COST))
                 continue
 
         if not metadata and entry.name not in {
@@ -350,32 +388,20 @@ def inspect_derived_data(home: Path) -> list[Candidate]:
 
 
 def inspect_documentation(home: Path) -> list[Candidate]:
-    root = home / "Library/Developer/Xcode/DocumentationCache"
-    if not root.is_dir():
-        return []
-    versions = sorted(
-        (entry for entry in root.iterdir() if entry.is_dir()),
-        key=lambda item: item.name,
-    )
-    if len(versions) < 2:
-        return []
-    latest = versions[-1]
+    root = home / versioned_storage.DOCUMENTATION
     return [
         candidate_for_path(
-            candidate_id=f"documentation:{entry.name}",
-            category="Documentation cache",
-            label=f"Older documentation cache {entry.name}",
+            candidate_id=f"documentation:{entry.relative_to(root)}",
+            category=PolicyMessages.DOCUMENTATION_CACHE,
+            label=PolicyMessages.DOCUMENTATION_OLDER.format(name=entry.relative_to(root)),
             path=entry,
             risk="regenerable",
             action="trash-path",
-            reason=(
-                f"A newer cache ({latest.name}) exists. The same documentation stays "
-                "available; only the outdated unused copy is removed."
-            ),
-            evidence=[f"Newest sibling cache: {latest.name}"],
-            regeneration_cost="None for current documentation; only outdated unused caches are removed.",
+            reason=PolicyMessages.DOCUMENTATION_REASON.format(newest=newest),
+            evidence=[PolicyMessages.DOCUMENTATION_NEWEST.format(newest=newest)],
+            regeneration_cost=PolicyMessages.DOCUMENTATION_COST,
         )
-        for entry in versions[:-1]
+        for entry, newest in versioned_storage.documentation(home).items()
     ]
 
 
@@ -957,13 +983,20 @@ def archive_distribution_summary(info: dict[str, Any]) -> str | None:
     return "; ".join(summaries) if summaries else "recorded"
 
 
-def inspect_archives(home: Path) -> list[Candidate]:
-    root = home / "Library/Developer/Xcode/Archives"
-    if not root.is_dir():
+def inspect_archives(home: Path, root: Path | None = None, only: Path | None = None) -> list[Candidate]:
+    default = home / "Library/Developer/Xcode/Archives"
+    root = root or default
+    namespace = root_key(root) + ":" if root != default else ""
+    if not root.is_dir() or root != root.resolve(strict=False):
         return []
 
     entries: list[dict[str, Any]] = []
-    for archive in sorted(root.glob("*/*.xcarchive")):
+    dated = (day for day in sorted(root.iterdir()) if not day.is_symlink() and day.is_dir()
+             and (root == default or re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day.name)))
+    for archive in (a for day in dated for a in sorted(day.glob("*.xcarchive"))):
+        if (not archive.is_dir() or archive != archive.resolve(strict=False)
+                or (archive / "Info.plist").is_symlink()):
+            continue
         info = safe_plist(archive / "Info.plist")
         properties = info.get("ApplicationProperties", {})
         if not isinstance(properties, dict):
@@ -979,30 +1012,36 @@ def inspect_archives(home: Path) -> list[Candidate]:
                 "build": str(properties.get("CFBundleVersion", "?")),
                 "creation": creation if isinstance(creation, dt.datetime) else None,
                 "distribution": archive_distribution_summary(info),
+                "identified": bool(archive_identity(info)) and not (archive / ".git").exists()
+                and (root == default or all(p.lstat().st_uid == os.getuid() for p in
+                                            (archive.parent, archive, archive / "Info.plist"))
+                     and (archive / "Products").is_dir() and not (archive / "Products").is_symlink()),
             }
         )
 
     newest_by_app: dict[str, dict[str, Any]] = {}
     for entry in entries:
+        if not entry["identified"]:
+            continue
         current = newest_by_app.get(entry["app_key"])
-        entry_key = (
-            version_tuple(entry["version"]),
-            version_tuple(entry["build"]),
-            entry["creation"] or dt.datetime.min,
-        )
-        if current is None or entry_key > (
-            version_tuple(current["version"]),
-            version_tuple(current["build"]),
-            current["creation"] or dt.datetime.min,
-        ):
+        if current is None or archive_rank(entry) > archive_rank(current):
             newest_by_app[entry["app_key"]] = entry
 
     candidates: list[Candidate] = []
     for entry in entries:
         archive = entry["path"]
+        if only is not None and archive != only:
+            continue
         label = f"{entry['name']} {entry['version']} ({entry['build']})"
+        key = f"{namespace}{archive.parent.name}:{archive.name}"
+        if not entry["identified"]:
+            candidates.append(candidate_for_path(
+                candidate_id=f"archive:{key}", category="Archive", label=label, path=archive,
+                risk="preserve", action="report-only", reason=PolicyMessages.ARCHIVE_UNCERTAIN,
+                evidence=[], regeneration_cost=PolicyMessages.ARCHIVE_SYMBOL_COST))
+            continue
         newest = newest_by_app[entry["app_key"]]
-        superseded = newest is not entry
+        superseded = archive_rank(entry) < archive_rank(newest)
         evidence = [f"Archive: {archive.name}"]
         if entry["creation"]:
             evidence.append(f"Archived: {entry['creation']:%Y-%m-%d}")
@@ -1015,7 +1054,7 @@ def inspect_archives(home: Path) -> list[Candidate]:
                 )
             candidates.append(
                 candidate_for_path(
-                    candidate_id=f"archive:{archive.parent.name}:{archive.name}",
+                    candidate_id=f"archive:{key}",
                     category="Archive",
                     label=label,
                     path=archive,
@@ -1028,7 +1067,7 @@ def inspect_archives(home: Path) -> list[Candidate]:
             )
             continue
 
-        evidence.append("Never uploaded or exported from this Mac (no Organizer distribution record).")
+        evidence.append(PolicyMessages.NO_LOCAL_DISTRIBUTION)
         if superseded:
             evidence.append(
                 f"Superseded by {newest['version']} ({newest['build']})"
@@ -1040,28 +1079,29 @@ def inspect_archives(home: Path) -> list[Candidate]:
             )
             candidates.append(
                 candidate_for_path(
-                    candidate_id=f"archive-orphan:{archive.parent.name}:{archive.name}",
+                    candidate_id=f"archive-orphan:{key}",
+                    xcode_owner=json.dumps([entry["app_key"], entry["version"], entry["build"]]),
                     category="Orphan archive",
                     label=label,
                     path=archive,
                     risk="destructive",
                     action="trash-path",
-                    reason="Never distributed and a newer archive of the same app exists; no shipped build depends on these dSYMs.",
+                    reason=PolicyMessages.ARCHIVE_SUPERSEDED,
                     evidence=evidence,
-                    regeneration_cost="The exact binary cannot be rebuilt bit-identically, but nothing was shipped from it.",
+                    regeneration_cost=PolicyMessages.ARCHIVE_SYMBOL_COST,
                 )
             )
             continue
 
         candidates.append(
             candidate_for_path(
-                candidate_id=f"archive:{archive.parent.name}:{archive.name}",
+                candidate_id=f"archive:{key}",
                 category="Archive",
                 label=label,
                 path=archive,
                 risk="preserve",
                 action="report-only",
-                reason="Never distributed, but it is the newest archive for this app and may be pending distribution.",
+                reason=PolicyMessages.KEEP_NEWEST_ARCHIVE,
                 evidence=evidence,
                 regeneration_cost="Irreplaceable if a distribution is still planned from this exact build.",
             )
@@ -1069,35 +1109,15 @@ def inspect_archives(home: Path) -> list[Candidate]:
     return candidates
 
 
-DEVICE_SUPPORT_PLATFORMS = ("iOS", "watchOS", "tvOS", "visionOS", "XROS")
 def inspect_device_support(home: Path, model_names: dict[str, str] | None = None) -> list[Candidate]:
     candidates: list[Candidate] = []
     names = device_support_model_names() if model_names is None else model_names
-    for platform in DEVICE_SUPPORT_PLATFORMS:
-        root = home / f"Library/Developer/Xcode/{platform} DeviceSupport"
-        if not root.is_dir():
-            continue
-        entries = [
-            entry
-            for entry in sorted(root.iterdir())
-            if entry.is_dir() and not entry.is_symlink()
-        ]
-        if not entries:
-            continue
-        parsed = {entry: DEVICE_SUPPORT_NAME.fullmatch(entry.name) for entry in entries}
-        newest_by_model: dict[tuple[str | None, str | None], tuple[int, ...]] = {}
-        for match in parsed.values():
-            if match:
-                model = (match["model"], match["variant"])
-                version = version_tuple(match["version"])
-                newest_by_model[model] = max(version, newest_by_model.get(model, (0,)))
-        for entry in entries:
-            match = parsed[entry]
+    for platform in versioned_storage.PLATFORMS:
+        for entry, release in versioned_storage.device_support(home, platform).items():
             label = device_support_label(platform, entry.name, names)
-            model_evidence = ([PolicyMessages.DEVICE_MODEL_IDENTIFIER.format(model=match["model"])]
-                              if match and match["model"] else [])
-            newest = newest_by_model[(match["model"], match["variant"])] if match else None
-            if match is None or version_tuple(match["version"]) == newest:
+            model_evidence = ([PolicyMessages.DEVICE_MODEL_IDENTIFIER.format(model=release.model)]
+                              if release.model else [])
+            if not release.old:
                 candidates.append(
                     candidate_for_path(
                         candidate_id=f"device-support:{platform}:{entry.name}",
@@ -1107,8 +1127,9 @@ def inspect_device_support(home: Path, model_names: dict[str, str] | None = None
                         risk="preserve",
                         action="report-only",
                         reason=(
-                            PolicyMessages.DEVICE_SUPPORT_NEWEST
-                            if match else PolicyMessages.DEVICE_SUPPORT_UNKNOWN
+                            PolicyMessages.DEVICE_SUPPORT_UNKNOWN if release.version is None
+                            else PolicyMessages.DEVICE_SUPPORT_NEWEST if release.version == release.newest
+                            else PolicyMessages.DEVICE_SUPPORT_PROTECTED
                         ),
                         evidence=[PolicyMessages.DEVICE_SUPPORT_RETAINED, *model_evidence],
                         regeneration_cost=PolicyMessages.DEVICE_SUPPORT_RECONNECT,
@@ -1125,7 +1146,7 @@ def inspect_device_support(home: Path, model_names: dict[str, str] | None = None
                     action="trash-path",
                     reason=PolicyMessages.DEVICE_SUPPORT_OLDER,
                     evidence=[
-                        PolicyMessages.DEVICE_SUPPORT_LATEST_VERSION.format(version='.'.join(map(str, newest))),
+                        PolicyMessages.DEVICE_SUPPORT_LATEST_VERSION.format(version='.'.join(map(str, release.newest))),
                         PolicyMessages.DEVICE_SUPPORT_SYMBOLS,
                         *model_evidence,
                     ],
@@ -1135,28 +1156,61 @@ def inspect_device_support(home: Path, model_names: dict[str, str] | None = None
     return candidates
 
 
+def current_xcode_versions() -> set[tuple[int, ...]]:
+    """Protect both xcode-select's choice and a DEVELOPER_DIR override, or fail closed."""
+    try:
+        env = os.environ.copy()
+        override = env.pop("DEVELOPER_DIR", None)
+        selected = run(["/usr/bin/xcode-select", "--print-path"], env=env)
+        if selected.returncode or not selected.stdout.strip():
+            return set()
+        choices = {Path(selected.stdout.strip())}
+        if override:
+            choices.add(Path(override))
+        versions = set()
+        for path in choices:
+            choice = path.parent.parent if path.name == "Developer" else path
+            info = safe_plist(choice / "Contents/Info.plist")
+            value = info.get("CFBundleShortVersionString")
+            if info.get("CFBundleIdentifier") != "com.apple.dt.Xcode" or not isinstance(value, str):
+                return set()
+            version = versioned_storage.numeric_version(value)
+            if not version:
+                return set()
+            versions.add(version)
+        return versions
+    except (OSError, ValueError, ExpatError, subprocess.TimeoutExpired):
+        return set()
+
+
 def inspect_logs(home: Path) -> list[Candidate]:
-    targets = [
-        (home / "Library/Logs/CoreSimulator", "CoreSimulator logs", "coresimulator-logs"),
-        (home / "Library/Developer/Xcode/iOS Device Logs", "iOS device logs", "ios-device-logs"),
-    ]
     candidates: list[Candidate] = []
-    for path, label, candidate_id in targets:
-        if not path.is_dir():
-            continue
+    path = home / "Library/Logs/CoreSimulator"
+    if path.is_dir() and path == path.resolve():
         candidates.append(
             candidate_for_path(
-                candidate_id=f"logs:{candidate_id}",
-                category="Diagnostic logs",
-                label=label,
+                candidate_id="logs:coresimulator-logs",
+                category=PolicyMessages.DIAGNOSTIC_LOGS,
+                label=PolicyMessages.DIAGNOSTIC_CORESIMULATOR,
                 path=path,
                 risk="regenerable",
                 action="trash-path",
-                reason="Diagnostic logs accumulate indefinitely and regrow on demand.",
-                evidence=["Keep only if an active bug investigation depends on them."],
-                regeneration_cost="Historical diagnostics are lost; new logs are written automatically.",
+                reason=PolicyMessages.DIAGNOSTIC_REASON,
+                evidence=[PolicyMessages.DIAGNOSTIC_KEEP],
+                regeneration_cost=PolicyMessages.DIAGNOSTIC_COST,
             )
         )
+    log_root = home / versioned_storage.DEVICE_LOGS
+    if log_root.is_dir() and not log_root.is_symlink():
+        for path, history in versioned_storage.device_logs(home, current_xcode_versions()).items():
+            candidates.append(candidate_for_path(
+                candidate_id=f"logs:ios-device-logs:{path.name}", category=PolicyMessages.DIAGNOSTIC_LOGS,
+                label=path.name, path=path, risk="destructive" if history.old else "preserve",
+                action="trash-path" if history.old else "report-only",
+                reason=PolicyMessages.DEVICE_LOG_OLD if history.old else PolicyMessages.DEVICE_LOG_RETAIN,
+                evidence=([PolicyMessages.DEVICE_LOG_NEWEST.format(newest=history.newest)] if history.newest else []),
+                regeneration_cost=PolicyMessages.DEVICE_LOG_COST,
+            ))
     return candidates
 
 
@@ -2285,6 +2339,7 @@ def perform_audit(args: argparse.Namespace) -> dict[str, Any]:
     applications = Path(args.applications).expanduser().resolve()
     scan_roots = [Path(value) for value in args.scan_root]
     policy = cleanup_policy(args)
+    locations = xcode_roots(home, policy["derived_data_root"], policy["archives_root"])
     emit_stage(args, "activity")
     busy = developer_tools_busy()
     if getattr(args, "require_idle", False) and busy:
@@ -2312,7 +2367,7 @@ def perform_audit(args: argparse.Namespace) -> dict[str, Any]:
     ]
     emit_stage(args, "xcode")
     candidates += [
-        *inspect_derived_data(home),
+        *(item for root in locations["derived"] for item in inspect_derived_data(home, root)),
         *inspect_documentation(home),
     ]
     emit_stage(args, "simulators")
@@ -2323,7 +2378,7 @@ def perform_audit(args: argparse.Namespace) -> dict[str, Any]:
         *inspect_dyld_caches(home, runtimes),
         *inspect_managed_components(),
         *inspect_xcodes(home, applications, installations),
-        *inspect_archives(home),
+        *(item for root in locations["archives"] for item in inspect_archives(home, root)),
         *inspect_device_support(home),
         *inspect_logs(home),
         *inspect_xctest_devices(home),
@@ -2339,6 +2394,20 @@ def perform_audit(args: argparse.Namespace) -> dict[str, Any]:
     ]
     emit_stage(args, "codex")
     candidates += inspect_codex_storage(home)
+    external_roots = [root for roots in locations.values() for root in roots[1:]
+                      if root.stat().st_dev != home.stat().st_dev]
+    for candidate in candidates:
+        if crosses_xcode_root(candidate.path, candidate.id, locations):
+            candidate.risk, candidate.action = "preserve", "report-only"
+            candidate.reason = PolicyMessages.OVERLAPPING_XCODE_LOCATION
+        elif candidate.path and any(root in Path(candidate.path).parents for root in external_roots):
+            candidate.risk, candidate.action = "preserve", "report-only"
+            candidate.reason = PolicyMessages.EXTERNAL_XCODE_VOLUME
+    if busy:
+        for candidate in candidates:
+            if candidate.id.startswith("derived-project:") and candidate.action == "trash-path":
+                candidate.risk, candidate.action = "preserve", "report-only"
+                candidate.reason, candidate.blocker = PolicyMessages.TOOLS_BLOCKED, "activity"
     candidates = [item for item in candidates if not path_is_excluded(item.path, policy["excluded_paths"])]
     protect_busy_candidates(candidates, open_paths)
     candidates.sort(key=lambda item: (-item.bytes, item.category, item.id))
@@ -2472,6 +2541,36 @@ def validate_apply_identity(item: dict[str, Any]) -> None:
         raise RuntimeError(PolicyMessages.MISSING_CANDIDATE_PATH.format(id=item["id"]))
 
 
+def validate_versioned_item(item: dict[str, Any], path: Path | None, home: Path) -> None:
+    """Never grant a broad legacy row or stale sibling comparison authority to move data."""
+    item_id = item["id"]
+    docs, logs = home / versioned_storage.DOCUMENTATION, home / versioned_storage.DEVICE_LOGS
+    valid = True
+    if item_id.startswith("documentation:") or (path and path.is_relative_to(docs)):
+        valid = bool(path and path != docs and path.is_relative_to(docs)
+                     and item_id == f"documentation:{path.relative_to(docs)}"
+                     and item["action"] == "trash-path" and item["risk"] == "regenerable"
+                     and path in versioned_storage.documentation(home, path.parent))
+    elif item_id.startswith("logs:ios-device-logs") or (path and path.is_relative_to(logs)):
+        valid = bool(path and path.parent == logs and item_id == f"logs:ios-device-logs:{path.name}"
+                     and item["action"] == "trash-path" and item["risk"] == "destructive"
+                     and (history := versioned_storage.device_logs(home, current_xcode_versions()).get(path))
+                     and history.old)
+    else:
+        for platform in versioned_storage.PLATFORMS:
+            root = home / f"Library/Developer/Xcode/{platform} DeviceSupport"
+            if path and path.is_relative_to(root):
+                valid = bool(path.parent == root and item_id == f"device-support:{platform}:{path.name}"
+                             and item["action"] == "trash-path" and item["risk"] == "destructive"
+                             and (release := versioned_storage.device_support(home, platform).get(path))
+                             and release.old)
+                break
+        else:
+            valid = not item_id.startswith("device-support:")
+    if not valid:
+        raise RuntimeError(PolicyMessages.VERSION_POLICY_CHANGED)
+
+
 def validate_apply_item(
     item: dict[str, Any],
     open_paths: set[str],
@@ -2479,12 +2578,14 @@ def validate_apply_item(
     applications: Path,
     *,
     identity_checked: bool = False,
+    audit_home: Path | None = None,
 ) -> None:
     action = item["action"]
     identifier = item.get("identifier")
     path = Path(item["path"]) if item.get("path") else None
     if not identity_checked:
         validate_apply_identity(item)
+    validate_versioned_item(item, path, audit_home if audit_home is not None else Path.home())
     if path or item["id"].startswith("codex:") or item["id"] in cache_owners:
         if process_commands() is None:
             raise RuntimeError(PolicyMessages.PROCESS_INSPECTION_FAILED)
@@ -2493,6 +2594,8 @@ def validate_apply_item(
     if markers := cache_owners.get(item["id"]):
         if any_process_matches(markers):
             raise BusyCandidateError(PolicyMessages.BUSY_OWNER.format(id=item["id"]))
+    if item["id"].startswith("derived-project:") and developer_tools_busy():
+        raise BusyCandidateError(PolicyMessages.TOOLS_BLOCKED)
     if path and (process_uses_path(path) or path_has_open_handle(path, open_paths)):
         raise BusyCandidateError(PolicyMessages.BUSY_PATH.format(path=path))
     if action == "simctl-delete-device":
@@ -2532,6 +2635,8 @@ def cleanup_policy(args: argparse.Namespace) -> dict[str, Any]:
         "minimum_age_hours": max(1, min(8760, getattr(args, "test_products_min_age_hours", 1))),
         "excluded_paths": sorted({str(Path(path).expanduser().resolve(strict=False))
                                   for path in getattr(args, "exclude_path", [])}),
+        "derived_data_root": getattr(args, "derived_data_root", None),
+        "archives_root": getattr(args, "archives_root", None),
         "project_policies": validate_project_policies(projects),
     }
 
@@ -2582,10 +2687,29 @@ def validate_policy_item(
     completed_moves: dict[str, tuple[int, int]] | None = None,
 ) -> None:
     policy = payload.get("cleanup_policy")
+    if policy and path_is_excluded(item.get("path"), policy.get("excluded_paths", [])):
+        raise RuntimeError(PolicyMessages.EXCLUDED_FOLDER)
+    if policy and (policy.get("derived_data_root") or policy.get("archives_root")):
+        locations = xcode_roots(Path(payload["home"]), policy.get("derived_data_root"), policy.get("archives_root"))
+        if crosses_xcode_root(item.get("path"), item["id"], locations):
+            raise RuntimeError(PolicyMessages.OVERLAPPING_XCODE_LOCATION)
+    prefix = item["id"].partition(":")[0]
+    if prefix in {"derived-project", "derived-missing", "derived-packages-only", "archive-orphan"}:
+        home = Path(payload["home"])
+        saved = policy or {}
+        locations = xcode_roots(home, saved.get("derived_data_root"), saved.get("archives_root"))
+        path = Path(item["path"])
+        archive = prefix == "archive-orphan"
+        root = path.parent.parent if archive else path.parent
+        if root not in locations["archives" if archive else "derived"] or root.stat().st_dev != home.stat().st_dev:
+            raise RuntimeError(PolicyMessages.XCODE_POLICY_CHANGED)
+        scan = inspect_archives if archive else inspect_derived_data
+        if not any(row.id == item["id"] and row.path == str(path) and row.action == item["action"]
+                   and row.risk == item["risk"] and row.xcode_owner == item.get("xcode_owner")
+                   for row in scan(home, root, only=path)):
+            raise RuntimeError(PolicyMessages.XCODE_POLICY_CHANGED)
     if not policy:
         return  # Legacy audits retain their existing approval contract.
-    if path_is_excluded(item.get("path"), policy.get("excluded_paths", [])):
-        raise RuntimeError(PolicyMessages.EXCLUDED_FOLDER)
     parts = item["id"].split(":")
     if len(parts) < 3 or parts[0] not in {entry[0] for entry in BUILD_MCP_ROOTS} or parts[1] != "test-products":
         return
@@ -2706,7 +2830,7 @@ def apply_cleanup(args: argparse.Namespace) -> dict[str, Any]:
         for item in selected:
             preflight_id = item["id"]
             try:
-                validate_apply_item(item, open_paths, cache_owners, applications, identity_checked=True)
+                validate_apply_item(item, open_paths, cache_owners, applications, identity_checked=True, audit_home=home)
             except BusyCandidateError as error:
                 if not skip_busy or item["action"] != "trash-path":
                     raise
@@ -2727,7 +2851,7 @@ def apply_cleanup(args: argparse.Namespace) -> dict[str, Any]:
             if fresh_paths is None:
                 raise RuntimeError(PolicyMessages.OPEN_INSPECTION_FAILED)
             validate_policy_item(item, payload, completed_moves)
-            validate_apply_item(item, fresh_paths, cache_owners, applications)
+            validate_apply_item(item, fresh_paths, cache_owners, applications, audit_home=home)
             completed_artifact = None
             if item.get("path") and ":test-products:" in item["id"]:
                 path = Path(item["path"])
@@ -2772,6 +2896,8 @@ def build_parser() -> argparse.ArgumentParser:
     audit_parser.add_argument("--home", default=str(Path.home()))
     audit_parser.add_argument("--applications", default="/Applications")
     audit_parser.add_argument("--scan-root", action="append", default=[])
+    audit_parser.add_argument("--derived-data-root")
+    audit_parser.add_argument("--archives-root")
     audit_parser.add_argument("--output-dir", default=".xcode-disk-cleanup-audit")
     audit_parser.add_argument("--test-products-keep-latest", type=int, default=0)
     audit_parser.add_argument("--test-products-min-age-hours", type=int, default=1)

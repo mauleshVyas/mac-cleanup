@@ -45,6 +45,15 @@ struct CleanupSettingsView: View {
             NotificationSettingsView(model: model)
                 .tabItem { Label(AppStrings.notificationsTab, systemImage: "bell") }
                 .tag(4)
+            Form {
+                XcodeLocationsSection(derived: $model.preferences.customDerivedDataRoot,
+                                      archives: $model.preferences.customArchivesRoot)
+                Section { Button(AppStrings.scanNow, action: model.scan) }
+            }
+            .formStyle(.grouped)
+            .disabled(model.isWorking || model.isPresentingPrompt)
+            .tabItem { Label(AppStrings.xcodeSettingsTab, systemImage: "hammer") }
+            .tag(5)
         }
     }
 
