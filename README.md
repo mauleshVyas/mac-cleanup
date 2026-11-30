@@ -17,7 +17,9 @@ The scanner needs Python 3 (available with the Xcode Command Line Tools). For a 
 
 ## Contribute
 
-[Report a bug or suggest a feature](https://github.com/mauleshVyas/mac-cleanup/issues), or fork the repository and open a pull request against `main`. Start with the [contributor guide](CONTRIBUTING.md) and [architecture map](ARCHITECTURE.md). The Xcode scanner is adapted from [Antoine van der Lee’s Xcode Disk Cleanup Agent Skill](https://github.com/AvdLee/Xcode-Disk-Cleanup-Agent-Skill); its [MIT notice](Support/ThirdPartyNotices.txt) is included in packaged builds.
+[Report a bug or suggest a feature](https://github.com/mauleshVyas/mac-cleanup/issues), or fork the repository and open a pull request against `main`. Start with the [contributor guide](CONTRIBUTING.md) and [architecture map](ARCHITECTURE.md).
+
+Mac Cleanup is licensed under the [MIT License](LICENSE). The Xcode scanner is adapted from [Antoine van der Lee’s Xcode Disk Cleanup Agent Skill](https://github.com/AvdLee/Xcode-Disk-Cleanup-Agent-Skill); its [original MIT notice](Support/ThirdPartyNotices.txt) is included in packaged builds.
 
 ### What changed in 2.13.1
 
