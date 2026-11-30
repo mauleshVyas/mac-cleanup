@@ -40,6 +40,24 @@ func press(_ e: AXUIElement) throws {
     try expect(AXUIElementPerformAction(e, kAXPressAction as CFString) == .success, "Cannot press " + label(e))
 }
 
+/// Search only direct menu items on the identified fixture; never follow menu backlinks.
+func applicationCommand(_ name: String, of app: AXUIElement) throws -> AXUIElement {
+    func children(_ element: AXUIElement) -> [AXUIElement] {
+        attr(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    }
+    return try until({
+        guard let bar = attr(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
+        for top in children(bar as! AXUIElement) {
+            for menu in children(top) where string(menu, kAXRoleAttribute) == "AXMenu" {
+                if let item = children(menu).first(where: { string($0, kAXRoleAttribute) == "AXMenuItem"
+                    && string($0, kAXTitleAttribute) == name
+                    && (attr($0, kAXEnabledAttribute) as? NSNumber)?.boolValue == true }) { return item }
+            }
+        }
+        return nil
+    }, "No enabled fixture menu command: " + name)
+}
+
 func fixtureRoot() throws -> AXUIElement {
     let apps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.codex.mac-cleanup.budget-fixture")
     guard apps.count == 1, let app = apps.first,
@@ -113,26 +131,67 @@ func run() throws {
         for e in windows() { print(string(e, kAXRoleAttribute), label(e)) }
         return
     }
+    func sheet() -> [AXUIElement] { find("AXSheet", "").map { flatten([$0]) } ?? [] }
+    func button(_ name: String) -> AXUIElement? {
+        sheet().first { string($0, kAXRoleAttribute) == "AXButton" && label($0).trimmingCharacters(in: .whitespacesAndNewlines) == name }
+    }
+    func sheetButton(_ name: String, enabled: Bool = true) throws -> AXUIElement {
+        try until({
+            guard let control = button(name), (attr(control, kAXEnabledAttribute) as? NSNumber)?.boolValue == enabled else { return nil }
+            return control
+        }, "Expected \(name) to be \(enabled ? "enabled" : "disabled")")
+    }
+    func checkbox(_ name: String, checked: Bool) throws -> AXUIElement {
+        try until({ sheet().first {
+            string($0, kAXRoleAttribute) == "AXCheckBox" && label($0).contains(name)
+                && (attr($0, kAXValueAttribute) as? NSNumber)?.boolValue == checked
+        } }, "Expected \(name) to be \(checked ? "checked" : "unchecked")")
+    }
+    func selectedSummary(_ count: Int) throws {
+        let summary = "Selected: \(count) \(count == 1 ? "item" : "items") ·"
+        _ = try until({ sheet().first { label($0).contains(summary) } }, "Missing review summary: " + summary)
+    }
     let trashReceipt = CommandLine.arguments.contains("--receipt-trash")
+    let path = "/private/tmp/mac-cleanup-refresh-preview/"
+    let first = "Example completed build cache", second = "Example package cache"
+    if CommandLine.arguments.contains("--quick-checkboxes") {
+        _ = try get("AXCheckBox", first) // Wait for the cleanup-refresh fixture scan to finish.
+        try expect(find("AXSheet", "") == nil, "Ordinary Quick Cleanup needs to start without a sheet")
+        try press(applicationCommand("Quick Cleanup…", of: root))
+        _ = try checkbox(first, checked: true)
+        _ = try checkbox(second, checked: true)
+        let initial = sheet().map(label).joined(separator: "\n")
+        try expect(initial.contains("Quick Cleanup") && initial.contains(path + "cache") && initial.contains(path + "other")
+                   && !initial.contains("protected") && sheet().filter({ string($0, kAXRoleAttribute) == "AXCheckBox" }).count == 2,
+                   "Refusing to confirm anything but the two synthetic safe rows")
+        let move = "Move Safe Items to Trash"
+        try selectedSummary(2)
+        _ = try sheetButton(move)
+        try press(sheetButton("Deselect All"))
+        _ = try checkbox(first, checked: false)
+        _ = try checkbox(second, checked: false)
+        try selectedSummary(0)
+        _ = try sheetButton(move, enabled: false)
+        try press(sheetButton("Select All"))
+        _ = try checkbox(first, checked: true)
+        try press(checkbox(second, checked: true))
+        _ = try checkbox(second, checked: false)
+        try selectedSummary(1)
+        try press(sheetButton(move))
+        _ = try get("AXStaticText", "Moved to Trash: 1")
+        let receipt = sheet().map(label).joined(separator: "\n")
+        try expect(receipt.contains(first) && receipt.contains(path + "Trash/cache:cache") && !receipt.contains(second),
+                   "Quick Cleanup receipt did not account for only the checked row")
+        try press(sheetButton("Done"))
+        _ = try until({
+            guard find("AXSheet", "") == nil, find("AXCheckBox", first) == nil, let kept = find("AXCheckBox", second),
+                  (attr(kept, kAXEnabledAttribute) as? NSNumber)?.boolValue == true else { return nil }
+            return kept
+        }, "Unchecked fixture did not remain available after Quick Cleanup")
+        print("PASS: ordinary Quick Cleanup menu → editable native checkboxes → one checked move; unchecked row remains")
+        return
+    }
     if CommandLine.arguments.contains("--critical-space-permanent") {
-        let path = "/private/tmp/mac-cleanup-refresh-preview/"
-        let first = "Example completed build cache", second = "Example package cache"
-        func sheet() -> [AXUIElement] { find("AXSheet", "").map { flatten([$0]) } ?? [] }
-        func button(_ name: String) -> AXUIElement? {
-            sheet().first { string($0, kAXRoleAttribute) == "AXButton" && label($0).trimmingCharacters(in: .whitespacesAndNewlines) == name }
-        }
-        func sheetButton(_ name: String, enabled: Bool = true) throws -> AXUIElement {
-            try until({
-                guard let control = button(name), (attr(control, kAXEnabledAttribute) as? NSNumber)?.boolValue == enabled else { return nil }
-                return control
-            }, "Expected \(name) to be \(enabled ? "enabled" : "disabled")")
-        }
-        func checkbox(_ name: String, checked: Bool) throws -> AXUIElement {
-            try until({ sheet().first {
-                string($0, kAXRoleAttribute) == "AXCheckBox" && label($0).contains(name)
-                    && (attr($0, kAXValueAttribute) as? NSNumber)?.boolValue == checked
-            } }, "Expected \(name) to be \(checked ? "checked" : "unchecked")")
-        }
         let trash = "Move Selected to Trash", permanent = "Delete Permanently…"
         let confirm = "Permanently Delete Reviewed Items"
         _ = try checkbox(second, checked: true)
@@ -165,16 +224,29 @@ func run() throws {
             print("PASS: default Trash action staged only the checked synthetic row")
             return
         }
-        try press(toPermanent)
+        let finalSubset = CommandLine.arguments.contains("--final-subset")
+        if finalSubset { try press(checkbox(first, checked: false)) }
+        try press(finalSubset ? sheetButton(permanent) : toPermanent)
         _ = try sheetButton(confirm)
         let staged = sheet().map(label).joined(separator: "\n")
-        try expect(staged.contains(path + "Trash/cache:other") && staged.contains(second) && staged.contains("1 item ·")
-                   && staged.contains("This cannot be undone.") && !staged.contains(first)
-                   && !staged.contains("Trash/cache:cache") && !staged.contains("protected"),
+        try expect(staged.contains(path + "Trash/cache:other") && staged.contains(second)
+                   && staged.contains("This cannot be undone.") && staged.contains(first) == finalSubset
+                   && staged.contains(path + "Trash/cache:cache") == finalSubset && !staged.contains("protected"),
                    "Unexpected final confirmation: not the exact newly staged synthetic receipt")
+        try selectedSummary(finalSubset ? 2 : 1)
+        if finalSubset { try press(checkbox(first, checked: true)) }
+        try press(checkbox(second, checked: true))
+        try selectedSummary(0)
+        _ = try sheetButton(confirm, enabled: false)
+        try press(checkbox(second, checked: false))
+        try selectedSummary(1)
+        if finalSubset { _ = try checkbox(first, checked: false) }
         if CommandLine.arguments.contains("--confirm-fixture") {
             try press(sheetButton(confirm))
             _ = try get("AXStaticText", "Permanently deleted: 1")
+            let receipt = sheet().map(label).joined(separator: "\n")
+            try expect(receipt.contains(second) && receipt.contains(path + "Trash/cache:other") && !receipt.contains(first),
+                       "Permanent-deletion receipt included an unchecked row or omitted the checked row")
             try press(sheetButton("Done"))
             _ = try until({ find("AXSheet", "") == nil ? root : nil }, "Simulated deletion receipt did not dismiss")
             print("PASS: selected subset alone reached separate confirmation and simulated permanent-deletion receipt")
@@ -351,6 +423,11 @@ func run() throws {
         return
     }
     if CommandLine.arguments.contains("--planner") {
+        // LaunchServices can report a running process before SwiftUI exposes its first window.
+        _ = try until({
+            if let window = find("AXWindow", "Overview") { return window }
+            return find("AXButton", "Open Mac Cleanup") ?? (try? extras())
+        }, "Planner fixture did not expose a window or its menu-bar control")
         if find("AXWindow", "Overview") == nil {
             if find("AXButton", "Open Mac Cleanup") == nil { try press(extras()) }
             try press(get("AXButton", "Open Mac Cleanup"))

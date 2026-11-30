@@ -66,7 +66,7 @@ struct ContentView: View {
             CleanupReviewSheet(review: review, model: model).id(review.id)
         }
         .sheet(item: $model.presentedStagedReview) { review in
-            StagedDeletionReviewSheet(model: model, review: review)
+            StagedDeletionReviewSheet(model: model, review: review).id(review.id)
         }
         .sheet(item: $model.restoringItem) { item in
             RestoreReviewSheet(model: model, item: item)

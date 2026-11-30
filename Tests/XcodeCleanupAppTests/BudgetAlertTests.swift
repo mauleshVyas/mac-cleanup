@@ -161,12 +161,12 @@ struct BudgetAlertTests {
         #expect(first.candidates == [row] && first.scope == .projectBundles(id) && model.isCurrent(first))
         model.presentedReview = nil // Cancel leaves original checked group intact.
         #expect(model.selectedIDs == [other.id] && model.cleanupTask == nil)
-        #expect(!model.applyReviewedSelection(first, allowIrreversible: false))
+        #expect(!model.applyReviewedSelection(first, checkedIDs: Set(first.candidates.map(\.id)), allowIrreversible: false))
         #expect(await fake.appliedIDs.isEmpty)
         model.reviewProjectBundles(id: id, chosen: [row.id])
         let approved = try #require(model.presentedReview)
-        #expect(!model.applyReviewedSelection(approved, allowIrreversible: true))
-        #expect(model.applyReviewedSelection(approved, allowIrreversible: false))
+        #expect(!model.applyReviewedSelection(approved, checkedIDs: Set(approved.candidates.map(\.id)), allowIrreversible: true))
+        #expect(model.applyReviewedSelection(approved, checkedIDs: Set(approved.candidates.map(\.id)), allowIrreversible: false))
         await model.cleanupTask?.value
         #expect(await fake.appliedIDs == [[row.id]])
     }

@@ -80,9 +80,39 @@ struct ContextualCleanupTests {
         let review = try #require(f.model.presentedReview)
         #expect(review.scope == .spaceGoal(106) && review.candidates == plan.suggested)
         free = 107
-        #expect(!f.model.applyReviewedSelection(review, allowIrreversible: false))
+        #expect(!f.model.applyReviewedSelection(review, checkedIDs: Set(review.candidates.map(\.id)), allowIrreversible: false))
         #expect(!f.model.isCurrent(review) && f.model.selectedIDs == ["sim"])
         #expect(await f.service.appliedIDs.isEmpty)
+    }
+
+    @Test(arguments: ["quick", "manual", "mixed-keep-simulator", "mixed-only-simulator", "permanent"])
+    func onlyExplicitlyCheckedRowsReachTheOriginalOperation(_ mode: String) async throws {
+        let f = try await Fixture(); defer { f.close() }
+        let model = f.model
+        let mixed = mode.hasPrefix("mixed")
+        model.selectedIDs = mixed ? ["a", "b", "sim"] : ["a", "b"]
+        if mode == "quick" { model.requestQuickCleanup() }
+        else { model.presentCandidateAction(permanently: mode == "permanent") }
+        let shown = try #require(model.presentedReview)
+        let sim = mode == "mixed-only-simulator"
+        let target = sim ? "sim" : "b"
+        #expect(!model.applyReviewedSelection(shown, checkedIDs: [], allowIrreversible: false))
+        #expect(!model.applyReviewedSelection(shown, checkedIDs: [target, "protected"], allowIrreversible: sim))
+        #expect(!model.applyReviewedSelection(shown, checkedIDs: [target], allowIrreversible: !sim))
+        #expect(await f.service.appliedIDs.isEmpty)
+        let receipt = f.receipt(target, inode: 2)
+        let result = try JSONDecoder().decode(ApplyResult.self, from: JSONSerialization.data(withJSONObject: [
+            "applied_at": "fixture", "note": "fixture",
+            "results": [["id": target, "result": sim ? "deleted" : "moved-to-trash", "path": receipt.path]]
+        ]))
+        await f.service.setOutcome(.init(result: result, stagedItems: sim ? [] : [receipt], trackingWarning: nil))
+        try #require(model.applyReviewedSelection(shown, checkedIDs: [target], allowIrreversible: sim))
+        await model.cleanupTask?.value
+        #expect(await f.service.appliedIDs == [[target]])
+        #expect(model.selectedIDs.contains("a") && !model.selectedIDs.contains(target))
+        if mode == "permanent" { #expect(model.presentedStagedReview?.items == [receipt]) }
+        else { #expect(model.presentedStagedReview == nil) }
+        await model.scanTask?.value
     }
 
     @Test(arguments: [true, false])
@@ -94,7 +124,7 @@ struct ContextualCleanupTests {
         let original = try #require(model.presentedReview)
         let result = try JSONDecoder().decode(ApplyResult.self, from: Data(#"{"applied_at":"fixture","results":[],"skipped":[{"id":"b","label":"b","reason":"Busy"}],"failure":"Stopped","not_attempted_ids":["a"],"note":"fixture"}"#.utf8))
         await f.service.setOutcome(.init(result: result, stagedItems: [], trackingWarning: nil))
-        try #require(model.applyReviewedSelection(original, allowIrreversible: false))
+        try #require(model.applyReviewedSelection(original, checkedIDs: Set(original.candidates.map(\.id)), allowIrreversible: false))
         await model.cleanupTask?.value
         let report = try #require(model.presentedCleanupReport)
         try #require(model.canReviewUnfinished(report))
@@ -108,14 +138,14 @@ struct ContextualCleanupTests {
         model.rescanForUnfinished(report)
         await model.scanTask?.value
         #expect(await f.service.appliedIDs.count == 1)
-        #expect(!model.applyReviewedSelection(original, allowIrreversible: false))
+        #expect(!model.applyReviewedSelection(original, checkedIDs: Set(original.candidates.map(\.id)), allowIrreversible: false))
         if fresh {
             let review = try #require(model.presentedReview)
             #expect(review.scope == .recovered(previousCount: 2) && review.candidates.map(\.id) == ["a"])
             #expect(model.isCurrent(review) && !review.requestsPermanentReview)
-            #expect(!model.applyReviewedSelection(review, allowIrreversible: true))
+            #expect(!model.applyReviewedSelection(review, checkedIDs: Set(review.candidates.map(\.id)), allowIrreversible: true))
             model.presentedReview = nil // Cancel.
-            #expect(!model.applyReviewedSelection(review, allowIrreversible: false))
+            #expect(!model.applyReviewedSelection(review, checkedIDs: Set(review.candidates.map(\.id)), allowIrreversible: false))
         } else {
             #expect(model.presentedReview == nil && model.statusMessage == AppStrings.recoveryUnavailable)
         }
@@ -143,7 +173,7 @@ struct ContextualCleanupTests {
         await f.service.replaceSession(.init(payload: payload, directoryURL: next, auditURL: next.appendingPathComponent("audit.json"),
                                              reportURL: next.appendingPathComponent("report.md"), freeBytes: 10, totalBytes: 100))
         await f.service.delayNext()
-        try #require(model.applyReviewedSelection(review, allowIrreversible: false))
+        try #require(model.applyReviewedSelection(review, checkedIDs: Set(review.candidates.map(\.id)), allowIrreversible: false))
         await model.cleanupTask?.value
         let report = try #require(model.presentedCleanupReport)
         #expect(model.candidates.isEmpty && !model.isDiscoveryCurrent)
@@ -179,7 +209,7 @@ struct ContextualCleanupTests {
         let result = try JSONDecoder().decode(ApplyResult.self, from: JSONSerialization.data(withJSONObject: payload))
         await f.service.setOutcome(ApplyOutcome(result: result, stagedItems: scenario == "missing-receipt" ? [] : [receipt],
                                                 trackingWarning: scenario == "warning" ? "fixture" : nil))
-        #expect(model.applyReviewedSelection(review, allowIrreversible: false))
+        #expect(model.applyReviewedSelection(review, checkedIDs: Set(review.candidates.map(\.id)), allowIrreversible: false))
         await model.cleanupTask?.value
         #expect(await f.service.appliedIDs == [["a"]])
         #expect(model.selectedIDs == ["b"] && model.selectedStagedIDs == [old.id])
@@ -193,7 +223,7 @@ struct ContextualCleanupTests {
             await model.scanTask?.value
             #expect(await f.service.fullScans == 2)
             #expect(model.stagedItems.contains(receipt) && model.stagedItems.contains(old))
-            #expect(!model.deleteStagedPermanently(final))
+            #expect(!model.deleteStagedPermanently(final, checkedIDs: Set(final.items.map(\.id))))
         } else {
             #expect(model.presentedStagedReview == nil && model.presentedCleanupReport != nil)
         }

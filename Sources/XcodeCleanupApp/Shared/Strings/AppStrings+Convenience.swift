@@ -48,7 +48,7 @@ extension AppStrings {
     static let stillInTrash = "Verified in Trash · size at last scan"
     static let reviewStagedDeletion = "Review Selected Deletion…"
     static let stagedReviewTitle = "Review Permanent Deletion"
-    static let stagedReviewMessage = "Only the exact items below will be permanently deleted. Other Trash contents stay untouched. This cannot be undone."
+    static let stagedReviewMessage = "Only checked items will be permanently deleted. Unchecked items stay in Trash. This cannot be undone."
     static let restore = "Restore…"
     static let restoreTitle = "Restore Item"
     static let restoreConfirm = "Restore to Original Location"

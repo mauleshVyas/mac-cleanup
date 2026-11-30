@@ -30,7 +30,7 @@ struct StagedActionTests {
             #expect(review.bytes == (clickedIsSelected ? 20 : 10))
             #expect(model.selectedStagedIDs == [a.id, b.id])
             model.presentedStagedReview = nil // Cancel the sheet.
-            #expect(!model.deleteStagedPermanently(review))
+            #expect(!model.deleteStagedPermanently(review, checkedIDs: Set(review.items.map(\.id))))
             #expect(model.stagedItems == [c, b, a])
             #expect(await spy.deleted.isEmpty)
         }
@@ -68,10 +68,29 @@ struct StagedActionTests {
             #expect(await spy.deleted.isEmpty)
             // Later checkbox edits cannot widen an open confirmation.
             model.selectedStagedIDs.insert(c.id)
-            try #require(model.deleteStagedPermanently(review))
+            try #require(model.deleteStagedPermanently(review, checkedIDs: Set(review.items.map(\.id))))
             var calls = spy.calls.makeAsyncIterator()
             #expect(await calls.next() == [a, b])
             #expect(model.stagedItems == [a, b, c])
+        }
+    }
+
+    @Test func uncheckingAtFinalConfirmationKeepsTheReceiptAndCannotWidenTheReview() async throws {
+        try await withModel { model, spy in
+            let keep = receipt("keep"), remove = receipt("remove"), unrelated = receipt("unrelated")
+            model.stagedItems = [keep, remove, unrelated]
+            await model.stagedInventory.refresh(model.stagedItems)
+            model.presentStagedDeletion(for: [keep, remove])
+            let review = try #require(model.presentedStagedReview)
+            #expect(!model.deleteStagedPermanently(review, checkedIDs: []))
+            #expect(!model.deleteStagedPermanently(review, checkedIDs: [remove.id, unrelated.id]))
+            #expect(await spy.deleted.isEmpty)
+            await spy.setResult(.init(deletedPaths: [remove.path], missingPaths: [], logicalBytes: remove.logicalBytes,
+                                      freeBytesBefore: 10, freeBytesAfter: 12, failure: nil))
+            try #require(model.deleteStagedPermanently(review, checkedIDs: [remove.id]))
+            await model.cleanupTask?.value
+            #expect(await spy.deleted == [[remove]] && model.stagedItems == [keep, unrelated])
+            await model.scanTask?.value
         }
     }
 
@@ -86,7 +105,7 @@ struct StagedActionTests {
                                       freeBytesBefore: nil, freeBytesAfter: 0, failure: partial ? "Fixture stopped" : nil))
             model.presentStagedDeletion(for: reviewed)
             let review = try #require(model.presentedStagedReview)
-            try #require(model.deleteStagedPermanently(review))
+            try #require(model.deleteStagedPermanently(review, checkedIDs: Set(review.items.map(\.id))))
             await model.cleanupTask?.value
             await model.scanTask?.value // The spy rejects the audit; the receipt must remain usable.
             let report = try #require(model.presentedCleanupReport)
@@ -94,7 +113,7 @@ struct StagedActionTests {
             #expect(report.deleted.map(\.id) == [a.id] && report.absent.map(\.id) == [b.id])
             #expect(report.unfinished.map(\.id) == (partial ? [c.id] : []))
             #expect(model.stagedItems == [c] && model.scanTask == nil)
-            #expect(!model.deleteStagedPermanently(review))
+            #expect(!model.deleteStagedPermanently(review, checkedIDs: Set(review.items.map(\.id))))
             model.presentedCleanupReport = nil
             model.resumeCleanupRefresh()
             #expect(model.scanTask == nil && !model.isDiscoveryCurrent)

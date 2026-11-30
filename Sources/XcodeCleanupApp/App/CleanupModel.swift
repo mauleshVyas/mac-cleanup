@@ -464,10 +464,10 @@ final class CleanupModel {
         !isWorking && stagedHistoryError == nil && isDiscoveryCurrent && review.matches(auditURL: auditSession?.auditURL, candidates: reviewCandidates(review))
     }
 
-    func applyReviewedSelection(_ review: CleanupReview, allowIrreversible: Bool) -> Bool {
+    func applyReviewedSelection(_ review: CleanupReview, checkedIDs: Set<String>, allowIrreversible: Bool) -> Bool {
         guard review.scope != .criticalSpace else { return false }
         if case .spaceGoal = review.scope, presentedReview?.id == review.id { storage.refresh() }
-        return startReviewedCleanup(review, allowIrreversible: allowIrreversible)
+        return startReviewedCleanup(review, allowIrreversible: allowIrreversible, checkedIDs: checkedIDs)
     }
 
     func applyCriticalSelection(_ review: CleanupReview, checkedIDs: Set<String>, permanently: Bool) -> Bool {
@@ -477,17 +477,13 @@ final class CleanupModel {
     }
 
     private func startReviewedCleanup(_ shown: CleanupReview, allowIrreversible: Bool,
-                                      checkedIDs: Set<String>? = nil, permanently: Bool = false) -> Bool {
+                                      checkedIDs: Set<String>, permanently: Bool = false) -> Bool {
         guard !isWorking, stagedHistoryError == nil, isDiscoveryCurrent, presentedReview?.id == shown.id, let auditSession,
-              shown.approvedIDs(auditURL: auditSession.auditURL, candidates: reviewCandidates(shown),
-                                allowIrreversible: allowIrreversible) != nil else { return false }
-        let review: CleanupReview
-        if let checkedIDs {
-            guard let subset = shown.checkedCriticalItems(checkedIDs, permanently: permanently) else { return false }
-            review = subset
-        } else { review = shown }
-        guard canReadReceiptsBeforeMutation() else { return false }
-        let ids = review.candidates.map(\.id)
+              shown.matches(auditURL: auditSession.auditURL, candidates: reviewCandidates(shown)),
+              let review = shown.checkedItems(checkedIDs, requestPermanentReview: permanently),
+              allowIrreversible == !review.irreversibleCandidates.isEmpty,
+              let ids = review.approvedIDs(auditURL: auditSession.auditURL, candidates: review.candidates, allowIrreversible: allowIrreversible),
+              canReadReceiptsBeforeMutation() else { return false }
         let reviewedPolicy = preferences
         let priorProject: String?
         switch review.scope {
@@ -563,9 +559,9 @@ final class CleanupModel {
         presentStagedDeletion(for: selectedStagedActionItems)
     }
 
-    func deleteStagedPermanently(_ review: StagedTrashReview) -> Bool {
-        guard !isWorking, stagedHistoryError == nil, presentedStagedReview?.id == review.id,
-              let reviewedItems = review.approvedItems(currentItems: stagedItems),
+    func deleteStagedPermanently(_ review: StagedTrashReview, checkedIDs: Set<String>) -> Bool {
+        guard !isWorking, stagedHistoryError == nil, let shown = presentedStagedReview, shown.id == review.id,
+              let reviewedItems = shown.checkedItems(checkedIDs)?.approvedItems(currentItems: stagedItems),
               canReadReceiptsBeforeMutation(), stagedInventory.recheck(reviewedItems) else { return false }
         invalidateDiscovery()
         presentedStagedReview = nil

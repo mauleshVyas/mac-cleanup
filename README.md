@@ -8,6 +8,10 @@ engine remains the foundation; version 2 expands it to the rest of the Mac.
 For contributors: [Architecture and code ownership](ARCHITECTURE.md) explains
 where a feature belongs, which layer can perform cleanup, and how to verify a change.
 
+### What changed in 2.13.1
+
+In **Quick Cleanup** and the other cleanup reviews, uncheck anything you want to keep in place. Use **Deselect All** to start from none or **Select All** to recheck the items in this review. The selected count and size update immediately; nothing can be confirmed with an empty selection. Quick Cleanup still moves files to Trash, not to permanent deletion. If you open **Review Permanent Deletion**, you can uncheck items there too: those items stay recoverable in Trash.
+
 ### What changed in 2.13.0
 
 Open the **below-1-GB alert → Review Safe Items** and uncheck anything you want to keep. **Move Selected to Trash** leaves the checked items recoverable. To reclaim space without opening Staged in Trash, choose **Delete Permanently…** instead. The app moves only the checked items to Trash, verifies each move, and shows their exact Trash paths for a final confirmation in the same window. **Cancel** at the first review leaves the files in place; **Cancel** at the final confirmation leaves them in Trash. Other Trash contents are never included. The deletion receipt distinguishes file sizes from the measured change in free space.

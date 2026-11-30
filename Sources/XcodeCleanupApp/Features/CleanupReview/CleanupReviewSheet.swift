@@ -19,18 +19,14 @@ struct CleanupReviewSheet: View {
 
     var body: some View {
         let current = model.isCurrent(review)
+        let conflictsWithUnchecked = !uncheckedIDs.isEmpty && !checked.isEmpty && review.checkedItems(Set(checked.map(\.id))) == nil
+        let canApply = current && !checked.isEmpty && !conflictsWithUnchecked
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(isCritical ? AppStrings.criticalReviewTitle : (review.requestsPermanentReview ? AppStrings.permanentStepTitle : (review.isRecommendedOnly ? AppStrings.quickCleanupTitle : AppStrings.reviewCleanup)))
                     .font(.title2.bold())
                     .accessibilityAddTraits(.isHeader)
-                if isCritical {
-                    Text(AppStrings.StagedActions.summary(count: checked.count, size: StorageFormat.bytes(checked.reduce(0) { $0 + $1.bytes })))
-                        .font(.headline)
-                } else {
-                    Text(AppStrings.reviewSummary(itemCount: review.candidates.count, size: StorageFormat.bytes(review.bytes)))
-                        .font(.headline)
-                }
+                ReviewSelectionControls(items: review.candidates, size: \.bytes, uncheckedIDs: $uncheckedIDs)
                 if case .recovered(let previous) = review.scope {
                     Text(AppStrings.recoveredSelection(review.candidates.count, previous)).font(.subheadline)
                 }
@@ -71,6 +67,8 @@ struct CleanupReviewSheet: View {
                 if !current {
                     Label(AppStrings.reviewChangedMessage, systemImage: "exclamationmark.circle")
                         .foregroundStyle(.secondary)
+                } else if conflictsWithUnchecked {
+                    Label(AppStrings.reviewOverlappingSelection, systemImage: "exclamationmark.circle")
                 }
                 HStack {
                     Button(review.scope == .selection ? AppStrings.backToSelection : AppStrings.cancel, role: .cancel) { dismiss() }
@@ -78,19 +76,19 @@ struct CleanupReviewSheet: View {
                     Spacer()
                     if isCritical {
                         Button(AppStrings.moveToTrash) { applyChecked(permanently: false) }
-                            .disabled(checked.isEmpty || !current)
+                            .disabled(!canApply)
                         Button(AppStrings.StagedActions.deletePermanently, role: .destructive) { applyChecked(permanently: true) }
-                            .disabled(checked.isEmpty || !current)
-                    } else if review.irreversibleCandidates.isEmpty {
+                            .disabled(!canApply)
+                    } else if !checked.contains(where: \.isIrreversible) && (!checked.isEmpty || review.irreversibleCandidates.isEmpty) {
                         Button(trashConfirmationTitle, role: .destructive) {
                             apply(allowIrreversible: false)
                         }
-                        .disabled(!current)
+                        .disabled(!canApply)
                     } else {
                         Button(AppStrings.confirmSimulatorDeletion) {
                             showSimulatorConfirmation = true
                         }
-                        .disabled(!current)
+                        .disabled(!canApply)
                     }
                 }
             }
@@ -101,7 +99,7 @@ struct CleanupReviewSheet: View {
             Button(AppStrings.cancel, role: .cancel) {}
                 .keyboardShortcut(.defaultAction)
             Button(
-                review.trashCandidates.isEmpty
+                checked.allSatisfy(\.isIrreversible)
                     ? AppStrings.reviewSimulatorSection
                     : AppStrings.moveAndDeleteSimulatorData,
                 role: .destructive
@@ -110,8 +108,8 @@ struct CleanupReviewSheet: View {
             }
         } message: {
             Text(AppStrings.simulatorConfirmation(
-                simulatorCount: review.irreversibleCandidates.count,
-                trashCount: review.trashCandidates.count
+                simulatorCount: checked.filter(\.isIrreversible).count,
+                trashCount: checked.filter { !$0.isIrreversible }.count
             ))
         }
     }
@@ -132,15 +130,7 @@ struct CleanupReviewSheet: View {
                 ForEach(candidates) { candidate in
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .firstTextBaseline) {
-                            if isCritical {
-                                Toggle(candidate.label, isOn: Binding(get: { !uncheckedIDs.contains(candidate.id) }, set: { on in
-                                    if on { uncheckedIDs.remove(candidate.id) } else { uncheckedIDs.insert(candidate.id) }
-                                }))
-                                .toggleStyle(.checkbox)
-                                .font(.headline)
-                            } else {
-                                Text(candidate.label).font(.headline)
-                            }
+                            ReviewItemCheckbox(label: candidate.label, id: candidate.id, uncheckedIDs: $uncheckedIDs)
                             RiskBadge(risk: candidate.risk)
                             Spacer(minLength: 8)
                             Text(StorageFormat.bytes(candidate.bytes))
@@ -170,7 +160,7 @@ struct CleanupReviewSheet: View {
 
     private func apply(allowIrreversible: Bool) {
         // The model dismisses this review and may present the exact Trash receipts next.
-        _ = model.applyReviewedSelection(review, allowIrreversible: allowIrreversible)
+        _ = model.applyReviewedSelection(review, checkedIDs: Set(checked.map(\.id)), allowIrreversible: allowIrreversible)
     }
 
     private func applyChecked(permanently: Bool) {

@@ -108,7 +108,7 @@ struct CriticalSpaceAlertTests {
         #expect(m.selectedIDs == ["cache:external"] && !m.pendingCriticalReview)
         m.openCriticalSpaceAlert()
         #expect(!m.pendingCriticalReview)
-        #expect(!m.applyReviewedSelection(review, allowIrreversible: true))
+        #expect(!m.applyReviewedSelection(review, checkedIDs: Set(review.candidates.map(\.id)), allowIrreversible: true))
         f.sample.free = 1_000_000_000
         #expect(!m.applyCriticalSelection(review, checkedIDs: ["cache:local"], permanently: true))
         #expect(await f.service.appliedIDs.isEmpty)
@@ -129,13 +129,13 @@ struct CriticalSpaceAlertTests {
         case "empty": ids = []
         case "extra": ids.insert("cache:busy")
         case "outside-volume": ids = ["cache:external"]
-        case "different-review": submitted = try #require(review.checkedCriticalItems(ids, permanently: true))
+        case "different-review": submitted = try #require(review.checkedItems(ids, requestPermanentReview: true))
         case "expired": model.scanCompletedAt = .distantPast
         case "plan-changed": f.sample.free = 999_999_900
         default: break
         }
         if condition == "unchecked-entrypoint" {
-            #expect(!model.applyReviewedSelection(review, allowIrreversible: false))
+            #expect(!model.applyReviewedSelection(review, checkedIDs: Set(review.candidates.map(\.id)), allowIrreversible: false))
         } else {
             #expect(!model.applyCriticalSelection(submitted, checkedIDs: ids, permanently: true))
         }
@@ -173,7 +173,7 @@ struct CriticalSpaceAlertTests {
             let final = try #require(model.presentedStagedReview)
             #expect(final.items == [item] && model.presentedCleanupReport == nil)
             model.presentedStagedReview = nil
-            #expect(!model.deleteStagedPermanently(final) && model.stagedItems.contains(old) && model.stagedItems.contains(item))
+            #expect(!model.deleteStagedPermanently(final, checkedIDs: Set(final.items.map(\.id))) && model.stagedItems.contains(old) && model.stagedItems.contains(item))
         } else {
             #expect(model.presentedStagedReview == nil && model.presentedCleanupReport != nil)
         }

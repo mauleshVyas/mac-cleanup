@@ -156,7 +156,7 @@ struct CleanupModelTests {
         let review = try #require(model.presentedReview)
         #expect(review.candidates.map(\.id) == ["fixture"])
         try damaged.write(to: file)
-        #expect(!model.applyReviewedSelection(review, allowIrreversible: false))
+        #expect(!model.applyReviewedSelection(review, checkedIDs: Set(review.candidates.map(\.id)), allowIrreversible: false))
         #expect(model.presentedReview == nil && model.stagedHistoryError != nil)
         #expect(try Data(contentsOf: file) == damaged)
         #expect(await service.appliedIDs.isEmpty)
@@ -202,7 +202,7 @@ struct CleanupModelTests {
         model.selectedIDs = ["fixture"]
         model.presentSelectedReview()
         let review = try #require(model.presentedReview)
-        let accepted = model.applyReviewedSelection(review, allowIrreversible: false)
+        let accepted = model.applyReviewedSelection(review, checkedIDs: Set(review.candidates.map(\.id)), allowIrreversible: false)
         #expect(accepted)
         #expect(!model.isDiscoveryCurrent)
         await model.cleanupTask?.value
@@ -267,7 +267,7 @@ struct CleanupModelTests {
         model.selectedIDs = ["fixture"]
         model.presentSelectedReview()
         let review = try #require(model.presentedReview)
-        let accepted = model.applyReviewedSelection(review, allowIrreversible: false)
+        let accepted = model.applyReviewedSelection(review, checkedIDs: Set(review.candidates.map(\.id)), allowIrreversible: false)
         #expect(accepted)
         await model.cleanupTask?.value
         let report = try #require(model.presentedCleanupReport)
@@ -280,7 +280,7 @@ struct CleanupModelTests {
         #expect(model.selectedIDs.isEmpty)
         #expect(!model.isDiscoveryCurrent)
         #expect(model.isPresentingPrompt)
-        let acceptedAgain = model.applyReviewedSelection(review, allowIrreversible: false)
+        let acceptedAgain = model.applyReviewedSelection(review, checkedIDs: Set(review.candidates.map(\.id)), allowIrreversible: false)
         #expect(!acceptedAgain)
         model.scan() // Report presentation must block scheduled/manual reentry.
         #expect(model.scanTask == nil)
@@ -308,7 +308,7 @@ struct CleanupModelTests {
         model.selectedIDs = ["fixture"]
         model.presentSelectedReview()
         let review = try #require(model.presentedReview)
-        let accepted = model.applyReviewedSelection(review, allowIrreversible: false)
+        let accepted = model.applyReviewedSelection(review, checkedIDs: Set(review.candidates.map(\.id)), allowIrreversible: false)
         #expect(accepted)
         await model.cleanupTask?.value
         let report = try #require(model.presentedCleanupReport)

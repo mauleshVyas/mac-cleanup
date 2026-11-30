@@ -294,9 +294,12 @@ private actor PreviewOperations: CleanupOperations, ApplicationUninstalling {
     func apply(auditSession: AuditSession, selectedIDs: [String], allowIrreversibleSimulatorDeletion: Bool) async throws -> ApplyOutcome {
         guard !allowIrreversibleSimulatorDeletion else { throw PreviewError.disabled }
         if cleanupRefresh {
-            // This rehearsal permits one exact simulated move. It never accesses these paths on disk.
+            // Ordinary cleanup accepts only the first fixture row. The final-review
+            // rehearsal can also stage both exact fake receipts, then narrow them there.
             let permittedID = criticalPermanent ? "cache:other" : "cache:cache"
-            guard postMoveSession == nil, selectedIDs == [permittedID], auditSession.auditURL == session.auditURL else {
+            let bothCriticalRows = criticalPermanent && selectedIDs.sorted() == ["cache:cache", "cache:other"]
+            guard postMoveSession == nil, selectedIDs == [permittedID] || bothCriticalRows,
+                  auditSession.auditURL == session.auditURL else {
                 throw PreviewError.disabled
             }
         }
@@ -320,8 +323,10 @@ private actor PreviewOperations: CleanupOperations, ApplicationUninstalling {
     }
     func restore(_ item: StagedTrashItem) async throws -> TrashRestoreResult { throw PreviewError.disabled }
     func permanentlyDelete(_ items: [StagedTrashItem]) async throws -> PermanentDeleteResult {
-        // Accept only the one receipt issued by this preview actor. Never touch the filesystem.
-        guard criticalPermanent, items.count == 1, items == simulatedPermanentReceipts, let item = items.first else {
+        // Even if two rows were staged, accept only the exact second fixture
+        // receipt issued by this actor. Never touch the filesystem.
+        guard criticalPermanent, items.count == 1, let item = items.first,
+              items == simulatedPermanentReceipts.filter({ $0.candidateID == "cache:other" }) else {
             throw PreviewError.disabled
         }
         simulatedPermanentReceipts = []

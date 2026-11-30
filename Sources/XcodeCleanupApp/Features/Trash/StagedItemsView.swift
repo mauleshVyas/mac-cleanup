@@ -182,19 +182,19 @@ struct StagedDeletionReviewSheet: View {
     let model: CleanupModel
     let review: StagedTrashReview
     @Environment(\.dismiss) private var dismiss
+    @State private var uncheckedIDs: Set<String> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(AppStrings.stagedReviewTitle).font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text(AppStrings.stagedReviewMessage).foregroundStyle(.secondary)
-            Text(AppStrings.reviewSummary(itemCount: review.items.count, size: StorageFormat.bytes(review.bytes)))
-                .font(.headline)
+            ReviewSelectionControls(items: review.items, size: \.logicalBytes, uncheckedIDs: $uncheckedIDs)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(review.items) { item in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text(item.label).font(.headline)
+                                ReviewItemCheckbox(label: item.label, id: item.id, uncheckedIDs: $uncheckedIDs)
                                 Spacer()
                                 Text(StorageFormat.bytes(item.logicalBytes))
                             }
@@ -204,14 +204,14 @@ struct StagedDeletionReviewSheet: View {
                     }
                 }
             }
-            if !isCurrent {
+            if !checkedIDs.isEmpty && !isCurrent {
                 Label(AppStrings.stagedSelectionChanged, systemImage: "exclamationmark.triangle")
             }
             HStack {
                 Button(AppStrings.cancel, role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button(AppStrings.deletePermanently, role: .destructive) {
-                    if model.deleteStagedPermanently(review) { dismiss() }
+                    if model.deleteStagedPermanently(review, checkedIDs: checkedIDs) { dismiss() }
                 }
                 .disabled(model.isWorking || !isCurrent)
             }
@@ -220,8 +220,11 @@ struct StagedDeletionReviewSheet: View {
         .frame(width: 700, height: 510)
     }
 
+    private var checkedIDs: Set<String> { Set(review.items.map(\.id)).subtracting(uncheckedIDs) }
+
     private var isCurrent: Bool {
-        review.matches(currentItems: model.stagedItems) && review.items.allSatisfy { model.stagedInventory.states[$0] == .present }
+        guard let checked = review.checkedItems(checkedIDs) else { return false }
+        return checked.matches(currentItems: model.stagedItems) && checked.items.allSatisfy { model.stagedInventory.states[$0] == .present }
     }
 }
 

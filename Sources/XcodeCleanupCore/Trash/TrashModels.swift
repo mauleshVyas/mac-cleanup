@@ -87,6 +87,12 @@ public struct StagedTrashReview: Identifiable, Sendable {
     public func approvedItems(currentItems: [StagedTrashItem]) -> [StagedTrashItem]? {
         matches(currentItems: currentItems) ? items : nil
     }
+
+    public func checkedItems(_ ids: Set<String>) -> Self? {
+        let checked = items.filter { ids.contains($0.id) }
+        guard checked.count == ids.count else { return nil }
+        return Self(items: checked)
+    }
 }
 
 public struct PermanentDeleteResult: Sendable {

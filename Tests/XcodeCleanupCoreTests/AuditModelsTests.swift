@@ -253,6 +253,16 @@ struct AuditModelsTests {
         #expect(StagedTrashStore.merging([old], with: [new]) == [new])
     }
 
+    @Test func checkedParentCannotRemoveAnUncheckedChild() throws {
+        let parent = reviewCandidate(action: "trash-path", path: "/tmp/Cache")
+        let child = reviewCandidate(action: "trash-path", path: "/tmp/cache/keep", id: "nested")
+        let sibling = reviewCandidate(action: "trash-path", path: "/tmp/cache-old", id: "neighbor")
+        let review = try #require(CleanupReview(auditURL: URL(fileURLWithPath: "/tmp/audit"), candidates: [parent, child, sibling]))
+        #expect(review.checkedItems([parent.id]) == nil)
+        #expect(review.checkedItems([sibling.id])?.candidates == [sibling])
+        #expect(review.checkedItems([child.id, parent.id])?.candidates == [parent, child])
+    }
+
     @Test
     func permanentDeletionReportsOnlyCompletedRemovalsAfterLaterFailure() async throws {
         let root = try makeFixtureDirectory()
@@ -330,11 +340,12 @@ struct AuditModelsTests {
         bytes: UInt64 = 1024,
         path: String? = "/tmp/fixture",
         risk: CandidateRisk? = nil,
-        hasFingerprint: Bool = false
+        hasFingerprint: Bool = false,
+        id: String? = nil
     ) -> CleanupCandidate {
         let fingerprint = CandidateFingerprint(device: 1, inode: 2, owner: 3, modifiedNanoseconds: 4, bytes: bytes)
         return CleanupCandidate(
-            id: action, category: "Review fixture", label: "Review fixture",
+            id: id ?? action, category: "Review fixture", label: "Review fixture",
             path: path, bytes: bytes, risk: risk ?? (action == "report-only" ? .preserve : .regenerable),
             action: action, reason: "Fixture", evidence: [], regenerationCost: "None",
             identifier: nil, deviceSet: nil, fingerprint: hasFingerprint ? fingerprint : nil

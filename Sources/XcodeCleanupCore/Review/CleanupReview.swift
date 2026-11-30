@@ -66,12 +66,18 @@ public struct CleanupReview: Identifiable, Sendable {
     public var irreversibleCandidates: [CleanupCandidate] { candidates.filter(\.isIrreversible) }
     public var bytes: UInt64 { candidates.reduce(0) { $0 + $1.bytes } }
 
-    /// Preserve the identities and order displayed by the alert, never substitute new suggestions.
-    public func checkedCriticalItems(_ ids: Set<String>, permanently: Bool) -> Self? {
-        guard scope == .criticalSpace, !ids.isEmpty else { return nil }
+    /// Narrow the displayed snapshot without changing its order or granting a different action.
+    public func checkedItems(_ ids: Set<String>, requestPermanentReview: Bool = false) -> Self? {
+        guard !ids.isEmpty, !requestPermanentReview || scope == .criticalSpace else { return nil }
         let checked = candidates.filter { ids.contains($0.id) }
         guard checked.count == ids.count else { return nil }
-        return Self(auditURL: auditURL, candidates: checked, scope: scope, requestsPermanentReview: permanently)
+        if checked.count != candidates.count {
+            // Moving a checked directory would also move an unchecked item inside it.
+            let keptPaths = candidates.lazy.filter { !ids.contains($0.id) }.compactMap { $0.path.flatMap(AuditPathClaim.init) }
+            let protected = Set(keptPaths.flatMap { [$0.key] + $0.parents })
+            guard !checked.contains(where: { $0.path.flatMap(AuditPathClaim.init).map { protected.contains($0.key) } == true }) else { return nil }
+        }
+        return Self(auditURL: auditURL, candidates: checked, scope: scope, requestsPermanentReview: requestsPermanentReview || requestPermanentReview)
     }
 
     public func matches(auditURL: URL?, candidates: [CleanupCandidate]) -> Bool {
