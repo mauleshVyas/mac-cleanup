@@ -235,3 +235,9 @@ The local universal ZIP is `dist/share.wcfKGw/Mac-Cleanup-2.9.0-universal.zip`. 
 - [x] Only checked IDs reach execution; scope, simulator confirmation and receipt identities are revalidated. Refuse to move a checked folder containing an unchecked item. Unchecked final-confirmation receipts stay in Trash.
 - [x] All 210 Swift tests and 107 scanner tests passed. Six distinct native Accessibility fixture flows passed: ordinary Quick Cleanup via the app menu, final-confirmation subset and cancel, planner, retry and post-move rescan. Also verified the planner cold-start check. Synthetic operations only; no spoken VoiceOver run or user-file cleanup.
 - [x] Updated README and architecture notes. After the user closed their review, installed and launched the verified universal 2.13.1 (27). Preferences, staged receipts and icon unchanged. Archive: `dist/share.1EY0og/Mac-Cleanup-2.13.1-universal.zip`; previous app preserved at `dist/install-2.13.1.Zn6Rtv/Mac Cleanup.app`. No push or notarization.
+
+### Share the 2.13.1 release as a disk image
+
+- [x] Matched the archived app to the installed 2.13.1 (27) release. The release preflight found no valid Developer ID Application identity; no notarization or upload was attempted.
+- [x] Packaged `dist/share.1EY0og/Mac-Cleanup-2.13.1-universal.dmg` with only Mac Cleanup.app and the Applications shortcut.
+- [x] Verified the image checksum, mounted it read-only, checked the shortcut target and compared the entire app to the source. Verified the ad-hoc signature for both architectures (macOS 14+), then ejected the image. Size: 5,432,765 bytes. SHA-256: `6bae0f47addf89dfa6f61bee9f80f0ad888936cdcf998b9edbbea62fa1f8ad8b`. This local verification does not establish Gatekeeper acceptance on another Mac.
