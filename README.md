@@ -1,5 +1,7 @@
 # Mac Cleanup
 
+## Your coding agents shouldn’t get the last gigabyte.
+
 Mac Cleanup is a local, native macOS storage inspector and safety-first cleanup
 app. It combines a guided safe-clean flow with deep developer cleanup and
 size-first storage discovery. The existing Xcode/MobileBuildMCP/Codex safety
